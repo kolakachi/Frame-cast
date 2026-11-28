@@ -634,6 +634,11 @@ class CreateIntegrationTest extends TestCase
         $n = count($calls);
         $this->assertSame($asset->id, $service->add($this->owner, $c->id, 'https://x.com/devteamdrew/status/2102436464323661880/history', (int) $v, 'ref-1')->id);
         $this->assertCount($n, $calls);
+        // The same post pasted again under a new key (and with tracking noise) is the reference already attached.
+        $attached = DB::table('create_attachments')->where('conversation_id', $c->id)->count();
+        $this->assertSame($asset->id, $service->add($this->owner, $c->id, 'https://x.com/devteamdrew/status/2102436464323661880?s=20', (int) $v, 'ref-2')->id);
+        $this->assertCount($n, $calls, 'not fetched or studied again');
+        $this->assertSame($attached, DB::table('create_attachments')->where('conversation_id', $c->id)->count());
         // The planner and the run snapshot both carry the notes; the reference is never a source.
         $brief = \App\Services\Create\PlanService::referenceBrief($asset);
         $this->assertSame('Hand-drawn vignettes cut on the beat.', $brief['notes']['summary']);
@@ -5509,6 +5514,34 @@ class CreateIntegrationTest extends TestCase
         $this->assertSame('The talking take is re-made whole, in one voice: its speech is part of the clip', $plan['assumptions'][0]);
         $whole = $plans->normalize([...$raw, 'media' => [['kind' => 'ugc_take', 'description' => 'Same take', 'lines' => $raw['narration']]]], ['files' => [], 'previous_plan' => ['takes' => [$before]]], $this->workspace->id);
         $this->assertNotContains('The talking take is re-made whole, in one voice: its speech is part of the clip', $whole['assumptions'], 'already whole: nothing to widen');
+    }
+
+    public function test_an_unchanged_take_is_carried_as_delivered_unless_the_planner_marks_it_remake(): void
+    {
+        $plans = app(\App\Services\Create\PlanService::class);
+        $said = ['Haruskah kamu bertahan untuk orang yang tak menghargaimu?', 'Tidak. Kamu boleh pergi.'];
+        $before = ['kind' => 'ugc_take', 'id' => 'task-old', 'description' => 'The AI presenter from the sheet speaks the full monologue to camera.', 'lines' => $said,
+            'presenter' => 'sheet', 'engine' => 'omni', 'aspect' => '9:16', 'outfit' => 'Plain cream knit crewneck', 'setting' => 'Black void studio', 'why' => 'Native speech', 'credits' => 330];
+        $raw = ['summary' => 'Fix the sound.', 'scenes' => [['label' => 'Hook', 'start' => 0, 'end' => 15, 'idea' => 'Talk']], 'left_out' => '', 'narration' => $said,
+            // ws 115: the re-plan reworded the same take (into Indonesian) and bought it again.
+            'media' => [['kind' => 'ugc_take', 'description' => 'Presenter AI perempuan di studio void hitam menyampaikan monolog penuh.', 'lines' => $said,
+                'presenter' => 'sheet', 'engine' => 'omni', 'aspect' => '9:16', 'outfit' => 'Sweter rajut krem polos', 'setting' => 'Latar void hitam', 'why' => 'Take bicaranya belum pernah dibuat']]];
+        $ctx = ['files' => [], 'previous_plan' => ['takes' => [$before]]];
+        $take = collect($plans->normalize($raw, $ctx, $this->workspace->id)['media'])->firstWhere('kind', 'ugc_take');
+        foreach (['description', 'outfit', 'setting', 'why'] as $k) $this->assertSame($before[$k], $take[$k], "$k is carried as delivered, so the take is reused");
+        $context = ['narration' => $said, 'voice' => null, 'aspect_ratio' => '9:16', 'character_style' => null];
+        $this->assertSame(\App\Services\Create\CharacterApproval::mediaHash(['requirements' => []] + $before, $context), \App\Services\Create\CharacterApproval::mediaHash(['requirements' => []] + $take, $context), 'the same fingerprint, so it is not bought again');
+        $this->assertArrayNotHasKey('remake', $take);
+        // The user asked for a new look: the planner marks it and the new wording stands.
+        $raw['media'][0]['remake'] = true;
+        $take = collect($plans->normalize($raw, $ctx, $this->workspace->id)['media'])->firstWhere('kind', 'ugc_take');
+        $this->assertSame('Sweter rajut krem polos', $take['outfit']);
+        $this->assertArrayNotHasKey('remake', $take, 'the flag never reaches the media fingerprint');
+        // Other lines are another take.
+        $raw['media'][0] = ['remake' => false, 'lines' => [$said[1]]] + $raw['media'][0];
+        $raw['narration'] = [$said[1]];
+        $take = collect($plans->normalize($raw, $ctx, $this->workspace->id)['media'])->firstWhere('kind', 'ugc_take');
+        $this->assertSame('Sweter rajut krem polos', $take['outfit']);
     }
 
     public function test_a_take_change_brings_the_made_person_along_and_a_logo_is_never_the_presenters_photo(): void

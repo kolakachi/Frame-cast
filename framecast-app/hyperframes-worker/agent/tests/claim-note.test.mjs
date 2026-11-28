@@ -18,3 +18,9 @@ test('a passed video keeps its note and says so; no checks, no line',()=>{
  assert.deepEqual(verifiedParts('Done.',null),{text:'Done.',line:''});
  assert.equal(verifiedSummary('When I previewed it, the check still flagged two moves.',blocked).startsWith('When I previewed it, the check still flagged two moves.'),true,'an honest note is not cut');
 });
+test('a version whose voice cannot be heard says "Not ready yet" first; a missed word does not (ws 115)',()=>{
+ const silent={status:'blocked',checks:[{id:'words',label:'Every approved word is spoken',status:'fail',severe:true,heard:0,message:'Missing from the narration: "haruskah kamu bertahan".'},{id:'blank',label:'No blank frames',status:'pass'}]};
+ const out=verifiedSummary('Teks di bagian daftar sekarang tampil cukup lama untuk dibaca.',silent);
+ assert.match(out,/^Not ready yet: the approved words cannot be heard in this video \(0% of the script was heard\)\. This version is saved; press Keep improving to fix it before you use it\.\n\nTeks di bagian daftar/);
+ assert.doesNotMatch(verifiedSummary('Done.',blocked),/Not ready yet/,'a reading-time finding keeps the usual note');
+});

@@ -1130,6 +1130,21 @@ class PlanService
                 return ['lines' => $lines, 'description' => mb_substr(trim((string) ($before['description'] ?? '')).' Change: '.trim((string) $m['description']), 0, 400)] + $m;
             })->values()->all();
         }
+        // A take that says the same lines with the same presenter, engine and framing is the take the user already has:
+        // it is carried as delivered, so it is reused at no charge instead of bought again because its description or
+        // its notes were reworded. Only a take the planner marks "remake" (the user asked for a new look or delivery) is
+        // made again (2026-11-21, ws 115: a re-plan reworded an unchanged take into Indonesian and charged 330 credits).
+        $sameTake = fn ($a, $b) => array_map($flatLine, (array) ($a['lines'] ?? [])) === array_map($flatLine, (array) ($b['lines'] ?? []))
+            && collect(['presenter', 'engine', 'aspect', 'speech_mode'])->every(fn ($k) => ($a[$k] ?? null) === ($b[$k] ?? null));
+        $media = collect($media)->map(function ($m) use ($ctx, $sameTake) {
+            if (($m['kind'] ?? '') !== 'ugc_take' || empty($m['lines'])) return $m;
+            $remake = ! empty($m['remake']);
+            unset($m['remake']);
+            if ($remake) return $m;
+            $before = collect((array) ($ctx['previous_plan']['takes'] ?? []))->first(fn ($b) => is_array($b) && $sameTake($m, $b));
+            // Its requirement links too: they are part of its fingerprint, and a re-plan links new ones (ws 115 again).
+            return $before ? array_diff_key($before, ['credits' => 1]) : $m;
+        })->values()->all();
         $style = StylePacks::route(is_array($raw['style'] ?? null) ? $raw['style'] : [], $ctx);
         $colour = ColourTreatment::normalize($raw['colour_treatment'] ?? null, $ctx['previous_plan']['colour_treatment'] ?? null);
         $observations = collect((array) ($raw['reference_observations'] ?? []))->filter(fn ($r) => is_array($r) && collect($ctx['files'] ?? [])->contains(fn ($f) => $f['purpose'] === 'reference' && $f['asset_id'] === ($r['asset_id'] ?? null)))->take(4)->map(fn ($r) => ['asset_id' => $r['asset_id'], 'observed' => $str($r['observed'] ?? '', 500), 'preserve' => $str($r['preserve'] ?? '', 400), 'replace' => $str($r['replace'] ?? '', 400), 'uncertain' => $str($r['uncertain'] ?? '', 240), 'evidence_ids' => array_values(array_intersect(array_filter((array) ($r['evidence_ids'] ?? []), 'is_string'), array_column(array_filter($ctx['_reference_evidence'] ?? [], fn ($e) => $e['asset_id'] === $r['asset_id']), 'id'))), 'evidence_status' => 'planner_interpretation_of_samples'])->all();

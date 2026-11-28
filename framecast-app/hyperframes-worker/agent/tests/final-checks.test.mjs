@@ -261,3 +261,10 @@ test('a file with no audio track is heard as silence (L4)', async () => {
  const bad=finalVerdict({plan:spoken,look:null,audio:silentAudio(spoken),expectsSpeech:true});
  assert.equal(bad.checks.find(c=>c.id==='words').status,'fail');
 });
+test('under half the script heard is a severe failure; most of it heard is an ordinary one',async()=>{
+ const {finalVerdict}=await import('../final-checks.mjs');
+ const silent=finalVerdict({plan:{},look:null,audio:{script_coverage:0,missing:['haruskah kamu bertahan']},expectsSpeech:true}).checks.find(c=>c.id==='words');
+ assert.equal(silent.status,'fail');assert.equal(silent.severe,true);assert.equal(silent.heard,0);
+ const most=finalVerdict({plan:{},look:null,audio:{script_coverage:0.7,missing:['nine dollar test pass']},expectsSpeech:true}).checks.find(c=>c.id==='words');
+ assert.equal(most.status,'fail');assert.equal(most.severe,undefined);
+});

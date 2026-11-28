@@ -126,6 +126,8 @@ class ShotRoute
             'outfit' => $s($m['outfit'] ?? '', 160) ?: null,
             'setting' => $s($m['setting'] ?? '', 160) ?: null,
             'holding' => $s($m['holding'] ?? '', 120) ?: null,
+            // A take whose lines stay the same is reused as delivered unless the user asked for it to be made again.
+            'remake' => ($m['kind'] ?? '') === 'ugc_take' && ! empty($m['remake']) ? true : null,
         ], fn ($v) => $v !== null);
     }
 

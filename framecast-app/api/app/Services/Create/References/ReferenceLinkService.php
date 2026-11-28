@@ -4,7 +4,7 @@ namespace App\Services\Create\References;
 use App\Models\{Asset, User};
 use App\Services\Create\{AttachmentUploadService, ConversationService};
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\{Process, RateLimiter};
+use Illuminate\Support\Facades\{DB, Process, RateLimiter};
 use Illuminate\Support\Str;
 
 /**
@@ -25,6 +25,12 @@ class ReferenceLinkService
             return $old;
         }
         [$platform, $clean] = $this->validate($url);
+        // The same post pasted again is the reference already attached: no second download, study or attachment
+        // (2026-11-21, ws 115: one reel pasted twice showed as two references).
+        $same = DB::table('create_attachments')->join('assets', 'assets.id', '=', 'create_attachments.asset_id')
+            ->where('create_attachments.conversation_id', $conversationId)->where('assets.workspace_id', $user->workspace_id)
+            ->where('assets.metadata_json->reference_source->url', $clean)->value('assets.id');
+        if ($same) return Asset::findOrFail($same);
         $limit = 'create-reference:'.$user->workspace_id.':'.now()->toDateString();
         abort_if(RateLimiter::tooManyAttempts($limit, (int) config('create.reference_daily_limit')), 429, 'Daily reference limit reached. Try again tomorrow.');
         RateLimiter::hit($limit, 86400);

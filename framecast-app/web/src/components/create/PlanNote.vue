@@ -1,9 +1,9 @@
 <script setup>
 // Small print, folded: a caret and a few words; the full text only when asked for.
-defineProps({ label: { type: String, default: 'More' }, text: { type: String, default: '' } })
+defineProps({ label: { type: String, default: 'More' }, text: { type: String, default: '' }, open: { type: Boolean, default: false } })
 </script>
 <template>
-  <details v-if="text || $slots.default" class="pn">
+  <details v-if="text || $slots.default" class="pn" :open="open || undefined">
     <summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>{{ label }}</summary>
     <p v-if="text">{{ text }}</p><slot />
   </details>

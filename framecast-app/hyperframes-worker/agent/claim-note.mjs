@@ -15,8 +15,10 @@ export function verifiedParts(summary,finalReview){
  if(!open.length)return {text,line:`Final checks: all ${passed} passed.`};
  // Sentences, kept with their paragraph breaks; only claims about checks passing are dropped.
  const kept=text.split(/\n{2,}/).map(p=>p.split(/(?<=[.!?])\s+/).filter(s=>!CLAIM.test(s)).join(' ')).filter(p=>p.trim()).join('\n\n');
+ const severe=open.find(c=>c.status==='fail'&&c.severe);
+ const lead=severe?`Not ready yet: the approved words cannot be heard in this video (${severe.heard??0}% of the script was heard). This version is saved; press Keep improving to fix it before you use it.`:'';
  const items=open.slice(0,3).map(c=>c.label+(c.message?' ('+String(c.message).replace(/\.$/,'')+')':'')+(c.status==='unverified'?', not confirmed':''));
- return {text:kept,line:`Final checks: ${passed} passed; still open: ${items.join('; ')}${open.length>3?`; and ${open.length-3} more`:''}.`};
+ return {text:lead?(lead+(kept?'\n\n'+kept:'')):kept,line:`Final checks: ${passed} passed; still open: ${items.join('; ')}${open.length>3?`; and ${open.length-3} more`:''}.`};
 }
 
 /** The two joined: the note as the user reads it. */

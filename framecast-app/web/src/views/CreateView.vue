@@ -795,7 +795,9 @@ function referenceTally(plan) {
 // The final checks on the delivered video: what failed (with times) and what could not be checked.
 const finalFails = computed(() => (outputMeta.value.final_checks?.checks || []).filter(c => c.status === 'fail').sort((a, b) => Number(b.blocking) - Number(a.blocking)))
 const finalUnverified = computed(() => (outputMeta.value.final_checks?.checks || []).filter(c => c.status === 'unverified'))
-const improveLabel = computed(() => (finalFails.value.length === 1 ? 'One thing' : finalFails.value.length + ' things') + " I'd still improve")
+// A severe failure (the voice cannot be heard) is not an opinion: the note says the version is not ready, and starts open.
+const severeFail = computed(() => finalFails.value.find(c => c.severe) || null)
+const improveLabel = computed(() => severeFail.value ? 'Not ready yet: the words cannot be heard' : (finalFails.value.length === 1 ? 'One thing' : finalFails.value.length + ' things') + " I'd still improve")
 function checkTime(c) { return (c.times || []).length ? (c.times.length > 1 ? 'At ' + c.times.slice(0, 3).map(t => t.toFixed(1) + ' s').join(', ') : 'At ' + c.times[0].toFixed(1) + ' s') + ': ' : '' }
 // A shot a model declined: the user picks the suggested engine for it, and a new version is quoted (C3).
 async function useEngineFor(sg) {
@@ -1757,7 +1759,7 @@ onBeforeUnmount(() => {document.removeEventListener('visibilitychange', onVisibi
               <p v-if="currentRevision.conflict" class="notice">{{ outputMeta.variant_group ? 'An alternative variation. Inspect it, then restore it as a new version to make it current.' : 'Your brief changed while this was being made. This draft is kept; your current version did not change.' }}</p>
               <p v-if="isOldRevision" class="notice">You are viewing version {{ currentRevision.number }}. Version {{ currentNumber }} is still current. Download uses the version shown here.</p>
               <!-- An opinion, folded under a caret, not a warning banner: the video is finished; these are what the check would still improve. -->
-              <PlanNote v-if="outputMeta.final_checks?.status === 'blocked' && !outputMeta.look && finalFails.length" class="improve-note" :label="improveLabel">
+              <PlanNote v-if="outputMeta.final_checks?.status === 'blocked' && !outputMeta.look && finalFails.length" class="improve-note" :label="improveLabel" :open="!!severeFail">
                 <ul class="improve-note__list"><li v-for="c in finalFails" :key="c.id + c.label">{{ checkTime(c) }}{{ c.label }}<template v-if="c.message">: {{ c.message }}</template></li></ul>
                 <p>Use “Keep improving” to fix these in a new version; this one stays saved.</p>
               </PlanNote>

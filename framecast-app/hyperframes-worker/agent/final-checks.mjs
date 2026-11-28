@@ -158,7 +158,10 @@ export function finalVerdict({plan={},look=null,audio=null,moves=[],reading=[],b
    // Every passage heard but a few scattered words not made out: the transcriber's doubt, not lost narration.
    if(!missing.length&&coverage<0.9&&coverage>=0.75)add('words','Every approved word is spoken','unverified',false,`Every passage was heard; a few single words (${Math.round((1-coverage)*100)}%) could not be made out. Give it a listen.`);
    else{const ok=coverage>=0.9&&!missing.length;
-    add('words','Every approved word is spoken',ok?'pass':'fail',true,ok?'':'Missing from the narration: "'+(missing[0]??'some words')+'".');}}
+    add('words','Every approved word is spoken',ok?'pass':'fail',true,ok?'':'Missing from the narration: "'+(missing[0]??'some words')+'".');
+    // Under half the script heard is no voice, not a missed word: the version is not ready, and says so first
+    // (2026-11-21, ws 115: a silent take was delivered under a note about caption timing).
+    if(!ok&&coverage<0.5)Object.assign(checks[checks.length-1],{severe:true,heard:Math.round(coverage*100)});}}
  }
  // Names with a saved pronunciation, by ear (GTM-1 #5 said "Wyve Studio" for "weave studio").
  const names=audio?.names||[];
