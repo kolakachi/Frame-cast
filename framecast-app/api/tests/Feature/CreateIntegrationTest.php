@@ -712,7 +712,12 @@ class CreateIntegrationTest extends TestCase
         // Reconciled as never made (the operator's evidence), the item is no longer "unknown": a new run may buy it.
         $attempt = DB::table('composition_attempts')->where('run_id', $run2->id)->where('attempt_key', 'plan-media-2')->value('id');
         $this->assertSame(3, (int) DB::table('composition_attempts')->where('id', $attempt)->value('credit_limit'), 'a plan item is held at its own price, not the dearest in the catalogue (ws 79, 2026-11-01)');
-        app(\App\Services\Create\ReconciliationService::class)->reconcile(new \App\Services\Create\VerifiedAttemptReceipt($attempt, 'failed', 'not-sent-voice', 0, 'No provider request was made.'), true);
+        // A call that never left (no dispatch claim, prediction or response) settles through the verifier with no provider ID
+        // (RD-30); the settle step refused that receipt and the hold stayed open (ws 1, 2026-12-13).
+        DB::table('composition_attempts')->where('id', $attempt)->update(['dispatched_at' => null, 'prediction_id' => null, 'provider_response_json' => null]);
+        $receipt = app(\App\Services\Create\ProviderReceiptVerifier::class)->verify(DB::table('composition_attempts')->where('id', $attempt)->first(), 0, null);
+        app(\App\Services\Create\ReconciliationService::class)->reconcile($receipt, true);
+        $this->assertSame(['failed', 0], [DB::table('composition_attempts')->where('id', $attempt)->value('status'), (int) DB::table('composition_attempts')->where('id', $attempt)->value('charged_credits')]);
         $this->assertSame('failed', DB::table('create_plan_media')->where('plan_id', $plan['id'])->where('kind', 'voiceover')->value('status'));
         $this->assertSame('cold brew pour ice', \App\Services\Create\PlanMediaExecutor::searchTerms('Vertical slow-motion cold brew pour over ice, dark background'));
     }

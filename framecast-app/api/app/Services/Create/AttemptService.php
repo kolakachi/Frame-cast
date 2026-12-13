@@ -90,7 +90,10 @@ class AttemptService
                 abort_unless($verified && $verified->attemptId === $id && $verified->status === $status
                     && $verified->predictionId === $prediction && $verified->costMicrousd === $cost, 409, 'Verified provider state and billing evidence are required. Hold retained.');
             }
-            abort_unless($attempt->provider === 'offline' || $status === 'unknown' || (is_string($prediction) && strlen($prediction) > 0), 422, 'Provider receipt ID is required.');
+            // A call that never left (RD-30: no dispatch claim, prediction or saved response) has no provider ID to show; it
+            // settles failed at zero. Without this its verified receipt was refused and the hold stayed open (ws 1, 2026-12-13).
+            $neverSent = $status === 'failed' && $cost === 0 && empty($attempt->dispatched_at) && empty($attempt->prediction_id) && empty($attempt->provider_response_json);
+            abort_unless($attempt->provider === 'offline' || $status === 'unknown' || $neverSent || (is_string($prediction) && strlen($prediction) > 0), 422, 'Provider receipt ID is required.');
             $credits = $verified && str_starts_with($verified->evidence,'pilot-tariff:') && in_array($attempt->kind,['agent','critic','plan_media'],true) ? min((int)$attempt->credit_limit,(int)ceil($cost/4000)) : ($status === 'unknown' ? 0 : (($status === 'succeeded' || $cost > 0) ? (int) $attempt->credit_limit : 0));
             // The builder and its reviewer at cost, the build rounded once (fair credits 2.1).
             if ($verified && str_starts_with($verified->evidence, 'pilot-tariff:') && in_array($attempt->kind, ['agent', 'critic'], true) && $status !== 'unknown')
