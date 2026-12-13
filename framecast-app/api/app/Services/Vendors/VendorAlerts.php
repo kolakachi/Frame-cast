@@ -14,11 +14,13 @@ use Illuminate\Support\Facades\{Cache, DB, Http, Log, Mail};
 final class VendorAlerts
 {
     public const OURS = ['vendor_credit', 'vendor_config'];
+    /** On the 503 that refuses new work while a vendor is held: its message is meant for the user. */
+    public const HELD_HEADER = 'X-Vendor-Held';
     /** Where each vendor's account is fixed. */
     public const FIX = ['anthropic' => 'https://console.anthropic.com/settings/billing', 'replicate' => 'https://replicate.com/account/billing',
-        'openai' => 'https://platform.openai.com/settings/organization/billing', 'google' => 'https://console.cloud.google.com/billing'];
+        'openai' => 'https://platform.openai.com/settings/organization/billing', 'google' => 'https://console.cloud.google.com/billing', 'openrouter' => 'https://openrouter.ai/settings/credits'];
     /** What the user is told a vendor is (never the vendor's name). */
-    private const SERVICE = ['anthropic' => 'Our AI model', 'replicate' => 'The image, voice and video models', 'openai' => 'The transcription service', 'google' => 'The voice service'];
+    private const SERVICE = ['anthropic' => 'Our AI model', 'replicate' => 'The image, voice and video models', 'openai' => 'The transcription service', 'google' => 'The voice service', 'openrouter' => 'The video models'];
 
     /** Classify a failure, keep it, and act on it. Returns the kind. */
     public static function observe(string $vendor, string $text, ?int $status = null, array $context = []): string
@@ -48,7 +50,8 @@ final class VendorAlerts
     /** Refuses new work while a vendor it needs is held. */
     public static function assertUp(array $vendors): void
     {
-        foreach (array_unique($vendors) as $v) if ($d = self::down($v)) abort(503, self::userMessage($v, $d['kind']));
+        // Marked so the API shows this message (it names no vendor) instead of masking it like other 503s.
+        foreach (array_unique($vendors) as $v) if ($d = self::down($v)) abort(503, self::userMessage($v, $d['kind']), [self::HELD_HEADER => '1']);
     }
 
     /** A vendor call that worked: after an alert, the hold ends and the team hears it recovered. */

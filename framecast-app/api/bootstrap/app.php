@@ -78,7 +78,9 @@ return Application::configure(basePath: dirname(__DIR__))
 
             // The Create worker acts on deliberate server-side messages (for example "nothing was sent"),
             // so its internal routes see them; crashes stay masked everywhere.
-            $deliberate = $e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $request->is('api/internal/create/*') && $e->getMessage() !== '';
+            $deliberate = $e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $e->getMessage() !== ''
+                // A vendor hold tells the user to retry shortly, naming no vendor (VendorAlerts): shown, not masked.
+                && ($request->is('api/internal/create/*') || isset($e->getHeaders()[\App\Services\Vendors\VendorAlerts::HELD_HEADER]));
             $message = $status < 500 || $deliberate
                 ? $e->getMessage() ?: 'An error occurred.'
                 : 'An unexpected error occurred. Please try again.';

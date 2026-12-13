@@ -440,8 +440,9 @@ class UgcController extends Controller
 
     public function generate(Request $request): JsonResponse
     {
-        // While our video vendor account is down, say so rather than start videos that cannot finish.
-        \App\Services\Vendors\VendorAlerts::assertUp(['replicate']);
+        // While our video vendor account is down, say so rather than start videos that cannot finish. Seedance runs on
+        // OpenRouter: out of credit there, takes held credits, failed and refunded one after another (ws 49, 2026-12-13).
+        \App\Services\Vendors\VendorAlerts::assertUp(['replicate', 'openrouter']);
         if ($gate = $this->ugcGate($request)) {
             return $gate;
         }
@@ -956,8 +957,9 @@ class UgcController extends Controller
 
     public function generateOneShot(Request $request, \App\Services\CreditService $creditService): JsonResponse
     {
-        // While our video vendor account is down, say so rather than start videos that cannot finish.
-        \App\Services\Vendors\VendorAlerts::assertUp(['replicate']);
+        // While our video vendor account is down, say so rather than start videos that cannot finish. Seedance runs on
+        // OpenRouter: out of credit there, takes held credits, failed and refunded one after another (ws 49, 2026-12-13).
+        \App\Services\Vendors\VendorAlerts::assertUp(['replicate', 'openrouter']);
         if ($gate = $this->ugcGate($request)) {
             return $gate;
         }

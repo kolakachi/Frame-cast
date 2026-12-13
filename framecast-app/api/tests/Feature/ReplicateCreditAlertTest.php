@@ -36,4 +36,28 @@ class ReplicateCreditAlertTest extends TestCase
             $this->assertStringNotContainsString('Replicate', $e->getMessage(), 'users never see the vendor name');
         }
     }
+
+    /** 2026-12-13: OpenRouter ran dry; Seedance takes held credits, failed and refunded one after another (ws 49). */
+    public function test_running_out_of_openrouter_credit_marks_it_down_and_new_takes_are_refused_before_any_hold(): void
+    {
+        Cache::flush();
+        config(['services.openrouter.api_key' => 'test']);
+        $body = ['error' => ['message' => "This request's maximum cost exceeds your available credits. Add credits, or request a shorter or lower-resolution video.", 'code' => 402, 'metadata' => ['reason' => 'weight_exceeds_budget']]];
+        Http::fake(['openrouter.ai/*' => Http::response($body, 402)]);
+
+        try {
+            app(\App\Services\Generation\Video\OpenRouterVideoAdapter::class)->start('seedance25', 'a prompt', 6, null, [], null, '720p', '9:16');
+            $this->fail('a refused submit throws');
+        } catch (\Throwable $e) {
+            $this->assertStringContainsString('exceeds your available credits', $e->getMessage());
+        }
+        $this->assertSame('vendor_credit', VendorAlerts::down('openrouter')['kind'] ?? null);
+        // Read from the text alone too, whatever status it came with.
+        $this->assertSame('vendor_credit', \App\Services\Vendors\VendorError::classify(json_encode($body)));
+
+        // The check runs before anything else in the take's start, so nothing is held.
+        $this->withoutMiddleware();
+        $this->postJson('/api/v1/ugc/generate-one-shot', [])
+            ->assertStatus(503)->assertSee('temporarily unavailable on our side')->assertDontSee('OpenRouter');
+    }
 }
