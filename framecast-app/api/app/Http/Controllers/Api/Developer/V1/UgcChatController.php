@@ -105,7 +105,7 @@ class UgcChatController extends DeveloperController
                 'type' => $p['type'] ?? null, 'title' => $p['title'] ?? null, 'aspect' => $p['aspect'] ?? null, 'credits' => $p['credits'] ?? null,
                 'script' => $p['plan']['script'] ?? null, 'shots' => count($p['plan']['segments'] ?? []),
                 'videos' => array_map(fn ($t) => array_filter(['presenter' => $t['name'] ?? null, 'model' => $t['engine'] ?? null, 'credits' => $t['credits'] ?? null,
-                    'other_models' => array_values(array_map(fn ($e) => array_filter(['model' => $e['key'], 'credits' => $e['credits'], 'available' => $e['available'], 'note' => $e['note'] ?: null], fn ($v) => $v !== null),
+                    'other_models' => array_values(array_map(fn ($e) => array_filter(['model' => $e['key'] ?? null, 'credits' => $e['credits'] ?? null, 'available' => $e['available'] ?? null, 'note' => ($e['note'] ?? null) ?: null], fn ($v) => $v !== null),
                         $t['engines'] ?? []))], fn ($v) => $v !== null && $v !== []), $p['takes'] ?? []),
                 'music_bed_available' => in_array($p['type'] ?? '', ['pov_hook', 'reaction'], true),
             ];

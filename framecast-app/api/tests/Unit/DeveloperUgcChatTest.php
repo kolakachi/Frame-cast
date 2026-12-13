@@ -26,7 +26,9 @@ class DeveloperUgcChatTest extends TestCase
         'type' => 'pov_hook', 'title' => 'Desk POV', 'aspect' => '9:16', 'credits' => 265,
         'plan' => ['script' => '', 'segments' => [['seconds' => 8]]],
         'takes' => [['name' => 'Ada', 'engine' => 'seedance25', 'credits' => 265, 'mode' => 'one_shot', 'request' => ['secret' => 'x'],
-            'engines' => [['key' => 'omni', 'engine' => 'omni', 'credits' => 176, 'available' => true, 'note' => '']]]],
+            'engines' => [['key' => 'omni', 'engine' => 'omni', 'credits' => 176, 'available' => true, 'note' => ''],
+                // The talking-photo choice carries a label and blurb, no note (2026-12-13: every pitch failed with a 500).
+                ['key' => 'fabric', 'engine' => 'fabric', 'credits' => 120, 'available' => true, 'label' => 'Talking photo (Fabric)']]]],
     ]];
 
     protected function setUp(): void
@@ -49,6 +51,7 @@ class DeveloperUgcChatTest extends TestCase
         $this->assertSame('c0ffee00-0000-4000-8000-000000000001', $data['chat_id']);
         $this->assertSame(['pov_hook', 265, 1, true], [$data['reply']['pitch']['type'], $data['reply']['pitch']['credits'], $data['reply']['pitch']['shots'], $data['reply']['pitch']['music_bed_available']]);
         $this->assertSame('omni', $data['reply']['pitch']['videos'][0]['other_models'][0]['model']);
+        $this->assertSame(['model' => 'fabric', 'credits' => 120, 'available' => true], $data['reply']['pitch']['videos'][0]['other_models'][1]);
         $this->assertStringNotContainsString('secret', json_encode($data), 'the take request stays inside');
     }
 
