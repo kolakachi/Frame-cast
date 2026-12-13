@@ -737,6 +737,11 @@ class GenerateOneShotUgcJob implements ShouldQueue
             self::releaseHold((int) $scene->getKey());
             $this->learnFrom('failed', null, $e->getMessage());
         });
+        // The video lists read the project's status: a take that ended without a video says failed, not generating
+        // forever (2026-12-13, ws 91: a declined take showed "generating" for a day). Resuming sets it generating again.
+        Project::query()->whereKey($this->projectId)->where('status', 'generating')
+            ->whereDoesntHave('scenes', fn ($q) => $q->where('status', 'ready')->whereNotNull('visual_asset_id'))
+            ->update(['status' => 'failed']);
 
         $this->releasePassTake();
     }

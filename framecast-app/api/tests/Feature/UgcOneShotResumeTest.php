@@ -500,13 +500,16 @@ class UgcOneShotResumeTest extends TestCase
         $this->failOn = 2;
         $job = $this->job();
         $this->assertNotNull($this->run_($job));
+        DB::table('projects')->where('id', 7)->update(['status' => 'generating']);
         $job->failed(new \RuntimeException('again'));
         $this->assertSame([396], $this->refunded, 'given back once');
+        $this->assertSame('failed', DB::table('projects')->where('id', 7)->value('status'), 'the video lists stop showing it as generating');
         $this->balance = 10;
         $this->assertSame('short', GenerateOneShotUgcJob::resume(Scene::query()->find(70)));
         $this->balance = 100000;
         $this->assertSame('resumed', GenerateOneShotUgcJob::resume(Scene::query()->find(70)));
         $this->assertSame([396], $this->charged, 'held again as it resumes');
+        $this->assertSame('generating', DB::table('projects')->where('id', 7)->value('status'));
         $this->assertSame(396, $this->settings()['oneshot_held']);
     }
 
