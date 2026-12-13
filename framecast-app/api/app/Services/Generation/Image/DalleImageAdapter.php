@@ -10,6 +10,9 @@ use RuntimeException;
 
 class DalleImageAdapter implements ImageGenerationAdapter
 {
+    /** OpenAI models that no longer exist; calls naming them use ImageAdapterFactory::DEFAULT_MODEL. */
+    public const RETIRED_MODELS = ['gpt-image-1'];
+
     private const ASPECT_RATIO_MAP = [
         '9:16' => '1024x1536',
         '16:9' => '1536x1024',
@@ -76,7 +79,10 @@ class DalleImageAdapter implements ImageGenerationAdapter
         // options['openai_model_override'] lets the picker route a specific
         // OpenAI model name (e.g. gpt-image-2 for text-to-image, not just
         // for the /edits character path) without changing the global config.
-        $model = (string) ($options['openai_model_override'] ?? config('services.openai.image_model', 'gpt-image-1'));
+        $model = (string) ($options['openai_model_override'] ?? config('services.openai.image_model', ImageAdapterFactory::DEFAULT_MODEL));
+        // OpenAI retired gpt-image-1 ("does not exist", 2026-12-13): every call still naming it, including prod's
+        // OPENAI_IMAGE_MODEL, goes to the default model instead of failing.
+        if (in_array($model, self::RETIRED_MODELS, true)) $model = ImageAdapterFactory::DEFAULT_MODEL;
         // gpt-image-1 uses low/medium/high; dall-e-3 used standard/hd
         $rawQuality = (string) ($options['quality'] ?? 'medium');
         $quality = match ($rawQuality) {
