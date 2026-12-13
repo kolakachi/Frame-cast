@@ -825,9 +825,22 @@ class PlanMediaExecutor
     }
 
     /** @param list<array{bytes: string, mime: string, name: string}> $images @return list<array{url: string, name: string}> */
-    private function uploadImages(array $images): array
+    private function uploadImages(array $images, ?string $engine = null): array
     {
-        return array_map(fn ($i) => ['url' => $this->replicateUpload($i['bytes'], $i['mime']), 'name' => $i['name']], $images);
+        return array_map(fn ($i) => ['url' => $this->videoInput($i['bytes'], $i['mime'], $engine), 'name' => $i['name']], $images);
+    }
+
+    /**
+     * An image as the video model can fetch it. Seedance on OpenRouter cannot open a Replicate file link (it needs our
+     * Replicate key): every shot failed "resource download failed" (2026-12-13), so it gets the bytes inline, as UGC takes do.
+     */
+    private function videoInput(string $bytes, string $mime, ?string $engine): string
+    {
+        if ($engine === 'seedance25' && \App\Services\Generation\Video\ReplicateVeoAdapter::seedanceViaOpenRouter()) {
+            if ($bytes === '') throw new RuntimeException('The character image could not be read.');
+            return 'data:'.$mime.';base64,'.base64_encode($bytes);
+        }
+        return $this->replicateUpload($bytes, $mime);
     }
 
     /** The approved sheet image of one subject, by its exact name; never another subject in its place. */
@@ -950,7 +963,7 @@ class PlanMediaExecutor
                 'sheet' => $this->shotReferenceImages(['refs' => ['sheet']], $ctx),
                 default => [],
             };
-            $refs = $this->uploadImages($refImages);
+            $refs = $this->uploadImages($refImages, $engine ?: 'omni');
             $words = self::pronounce(implode(' ', $seg['lines']), (int) $ctx['workspace_id']);
             // The presenter's clothes, place and prop as this video asks; the image decides only who they are.
             $dress = implode(' ', array_filter([($shot['outfit'] ?? '') !== '' ? 'They wear '.rtrim($shot['outfit'], '.').'.' : null,
@@ -979,8 +992,8 @@ class PlanMediaExecutor
         // Omni and Veo take a start frame and references together; Seedance one or the other (ShotRoute::INPUTS).
         $refImages = $this->shotReferenceImages($shot, $ctx);
         $startImage = ! empty($shot['first_frame']) ? $this->firstFrameImage($shot, $ctx) : null;
-        $refs = $this->uploadImages($refImages);
-        $start = $startImage ? $this->replicateUpload($startImage[0], $startImage[1]) : null;
+        $refs = $this->uploadImages($refImages, $engine);
+        $start = $startImage ? $this->videoInput($startImage[0], $startImage[1], $engine) : null;
         $checked = array_merge($startImage ? [['bytes' => $startImage[0], 'mime' => $startImage[1], 'role' => 'start']] : [], array_map(fn ($i) => $i + ['role' => 'reference'], $refImages));
         return $veo->start($this->precheck($this->shotPrompt($description, $shot, $refs), $checked, $shot, $ctx, $k), (int) $shot['seconds'], $start, $engine, array_column($refs, 'url'), null, '720p', [], (string) ($shot['aspect'] ?? '9:16'));
     }
