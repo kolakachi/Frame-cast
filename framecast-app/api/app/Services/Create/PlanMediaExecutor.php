@@ -1001,6 +1001,14 @@ class PlanMediaExecutor
     /** One provider job's state: running, succeeded with its clip, or failed (declined says whether moderation refused it). */
     public function pollJob(string $id): array
     {
+        if (str_starts_with($id, 'or:')) {
+            $state = app(\App\Services\Generation\Video\OpenRouterVideoAdapter::class)->check(substr($id, 3));
+            if ($state['status'] === 'running') return $state;
+            if ($state['status'] === 'succeeded') return ['status' => 'succeeded', 'url' => (string) $state['file'], 'metrics' => []];
+            $kind = \App\Services\Vendors\VendorAlerts::observe('openrouter', $state['error'], null, ['prediction_id' => $id, 'kind' => 'generated_video']);
+            if (in_array($kind, \App\Services\Vendors\VendorAlerts::OURS, true) || $kind === 'busy') return ['status' => 'failed', 'declined' => false, 'error' => \App\Services\Vendors\VendorAlerts::userMessage('openrouter', $kind)];
+            return ['status' => 'failed', 'declined' => $state['declined'], 'error' => $state['declined'] ? 'The video model declined this shot: its moderation flags some content even in tasteful ads. Nothing was charged.' : 'The video model could not make this shot: '.mb_substr($state['error'], 0, 200)];
+        }
         $p = Http::withToken((string) config('services.replicate.api_token'))->acceptJson()->timeout(30)->get('https://api.replicate.com/v1/predictions/'.$id)->json();
         $status = (string) ($p['status'] ?? '');
         if (in_array($status, ['failed', 'canceled'], true)) {
@@ -1257,6 +1265,12 @@ class PlanMediaExecutor
 
     private function fetch(string $url, string $path): string
     {
+        // A clip pollJob() already downloaded from OpenRouter (its link needs our key).
+        if (\App\Services\Generation\Video\OpenRouterVideoAdapter::isOwnDownload($url)) {
+            rename($url, $path);
+            if (filesize($path) > (int) config('create.input_file_bytes')) throw new RuntimeException('The media file is larger than 100 MB.');
+            return $path;
+        }
         // Our own storage (minio://, b2://): read it directly, never over HTTP.
         $storage = app(StorageService::class);
         if ($storage->isManagedUrl($url)) {

@@ -82,29 +82,57 @@ class OpenRouterVideoAdapter
     {
         $deadline = time() + $maxSeconds;
         while (time() < $deadline) {
-            $job = $this->http()->timeout(30)->get($this->url('/videos/'.$id))->json() ?? [];
-            $status = (string) ($job['status'] ?? '');
-            if ($status === 'completed') {
-                // A signed storage link needs no key; the content endpoint does, so it is fetched here.
-                $url = (string) ($job['urls'][0] ?? '');
-                if ($url !== '') return $url;
-                $path = tempnam(sys_get_temp_dir(), 'openrouter-').'.mp4';
-                file_put_contents($path, $this->http()->timeout(300)->get($this->url('/videos/'.$id.'/content'), ['index' => 0])->body());
-                return filesize($path) ? $path : null;
-            }
-            if (in_array($status, ['failed', 'cancelled', 'error'], true)) {
-                $error = mb_substr((string) json_encode($job['error'] ?? $status), 0, 400);
-                \Illuminate\Support\Facades\Log::info('openrouter video failed', ['id' => $id, 'error' => $error]);
-                if (self::faceDeclined($error)) throw new ProviderFailed(self::FACE_DECLINED);
-                if (stripos($error, 'sensitive') !== false) {
+            $state = $this->check($id);
+            if ($state['status'] === 'succeeded') return $state['file'];
+            if ($state['status'] === 'failed') {
+                if ($state['face_declined']) throw new ProviderFailed(self::FACE_DECLINED);
+                if ($state['declined']) {
                     throw new ProviderFailed('The video model declined this segment — its moderation flags some content even in tasteful ads. Nothing was charged; rephrase the framing and retry.');
                 }
-                throw new ProviderFailed('The video model failed: '.mb_substr($error, 0, 300));
+                throw new ProviderFailed('The video model failed: '.mb_substr($state['error'], 0, 300));
             }
             sleep(10);
         }
 
         return null;
+    }
+
+    /**
+     * One look at a job, without waiting (2026-12-14: Create's plan media checks its clips this way; it asked Replicate
+     * for OpenRouter ids and waited on clips that were long done). A finished clip is downloaded here, since its
+     * content link needs our key: 'file' is a local path, or the signed link when OpenRouter gives one.
+     *
+     * @return array{status: 'running'|'failed'|'succeeded', file?: ?string, error?: string, declined?: bool, face_declined?: bool, cost_usd?: ?float}
+     */
+    public function check(string $id): array
+    {
+        $job = $this->http()->timeout(30)->get($this->url('/videos/'.$id))->json() ?? [];
+        $status = (string) ($job['status'] ?? '');
+        $cost = isset($job['usage']['cost']) ? (float) $job['usage']['cost'] : null;
+        if ($status === 'completed') {
+            $url = (string) ($job['urls'][0] ?? '');
+            if ($url !== '') return ['status' => 'succeeded', 'file' => $url, 'cost_usd' => $cost];
+            $base = tempnam(sys_get_temp_dir(), self::TEMP_PREFIX); @unlink($base); $path = $base.'.mp4';
+            file_put_contents($path, $this->http()->timeout(300)->get($this->url('/videos/'.$id.'/content'), ['index' => 0])->body());
+            return filesize($path) ? ['status' => 'succeeded', 'file' => $path, 'cost_usd' => $cost] : ['status' => 'failed', 'error' => 'The video model finished without a clip.', 'declined' => false, 'face_declined' => false];
+        }
+        if (in_array($status, ['failed', 'cancelled', 'error'], true)) {
+            $error = mb_substr((string) json_encode($job['error'] ?? $status), 0, 400);
+            \Illuminate\Support\Facades\Log::info('openrouter video failed', ['id' => $id, 'error' => $error]);
+            $face = self::faceDeclined($error);
+            return ['status' => 'failed', 'error' => $error, 'face_declined' => $face, 'declined' => $face || stripos($error, 'sensitive') !== false];
+        }
+
+        return ['status' => 'running'];
+    }
+
+    /** Where check() puts a downloaded clip: fetch() in PlanMediaExecutor reads local files only under this prefix. */
+    public const TEMP_PREFIX = 'openrouter-';
+
+    public static function isOwnDownload(string $path): bool
+    {
+        $real = realpath($path);
+        return $real !== false && is_file($real) && str_starts_with($real, rtrim((string) realpath(sys_get_temp_dir()), '/').'/'.self::TEMP_PREFIX);
     }
 
     public static function faceDeclined(string $error): bool
