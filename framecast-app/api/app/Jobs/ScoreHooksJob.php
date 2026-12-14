@@ -28,6 +28,16 @@ class ScoreHooksJob implements ShouldQueue
         $this->onQueue('generation');
     }
 
+    /**
+     * A script the user asked to keep word for word is never rewritten here (2026-12-14): the swap replaced the
+     * opening of ws 45's training scripts, briefed "no sales pitch", with "Unlock the secrets…". The options are
+     * still scored and offered, so the user can choose one with "Use Hook".
+     */
+    public static function keepsOwnWords(Project $project): bool
+    {
+        return $project->source_type === 'script' && ! (bool) $project->allow_script_edit;
+    }
+
     public function handle(AIGenerationAdapter $aiGeneration): void
     {
         $project = Project::query()->find($this->projectId);
@@ -91,7 +101,7 @@ class ScoreHooksJob implements ShouldQueue
 
             // A clearly stronger hook (10+ points on 0-100) replaces the opening line, the rest of the scene unchanged.
             // Voice and images come after this step, so the swap costs nothing.
-            if ($current && $hookScene && isset($scores[$current->getKey()])) {
+            if ($current && $hookScene && isset($scores[$current->getKey()]) && ! self::keepsOwnWords($project)) {
                 $others = array_diff_key($scores, [$current->getKey() => true]);
                 uasort($others, fn ($a, $b) => $b['score'] <=> $a['score']);
                 $bestId = array_key_first($others);

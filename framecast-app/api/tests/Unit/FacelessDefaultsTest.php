@@ -52,6 +52,15 @@ class FacelessDefaultsTest extends TestCase
             ScoreHooksJob::replaceOpening($script, 'Octopuses are interesting animals.', 'An octopus has three hearts, and that is not the weirdest part.'));
     }
 
+    public function test_a_script_kept_word_for_word_never_has_its_opening_swapped(): void
+    {
+        $p = fn (string $source, ?bool $edit) => (new \App\Models\Project)->forceFill(['source_type' => $source, 'allow_script_edit' => $edit]);
+        $this->assertTrue(ScoreHooksJob::keepsOwnWords($p('script', false)));
+        $this->assertTrue(ScoreHooksJob::keepsOwnWords($p('script', null)));
+        $this->assertFalse(ScoreHooksJob::keepsOwnWords($p('script', true)), '"polish my script" may improve the hook');
+        $this->assertFalse(ScoreHooksJob::keepsOwnWords($p('prompt', false)), 'a script we wrote may be improved');
+    }
+
     public function test_the_script_lands_in_a_window_not_on_an_exact_length(): void
     {
         // Owner, 2026-10-28: a window, so nothing that should stay is cut to hit a number.
