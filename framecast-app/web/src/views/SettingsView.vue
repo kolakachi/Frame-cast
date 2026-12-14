@@ -539,6 +539,8 @@ async function executeDisconnect() {
 const apiAvailable = ref(null)
 const canUseApi = computed(() => apiAvailable.value !== false)
 const apiKeys = ref([])
+// Keys made here; a connected app's key is listed but doesn't count toward the five.
+const ownKeyCount = computed(() => apiKeys.value.filter(k => !k.connected_app).length)
 const apiKeysLoaded = ref(false)
 const apiKeysLoading = ref(false)
 const apiKeyForm = ref({ name: '', expires_in_days: '90', spend_cap_credits: '' })
@@ -1225,10 +1227,13 @@ onMounted(() => {
                     <span>Monthly cap (credits)</span>
                     <input v-model="apiKeyForm.spend_cap_credits" class="settings-input" type="number" min="1" placeholder="none">
                   </label>
-                  <button class="btn btn-primary api-create-btn" type="button" :disabled="apiKeyCreating || apiKeys.length >= 5" @click="createApiKey">{{ apiKeyCreating ? 'Creating…' : 'Create key' }}</button>
+                  <button class="btn btn-primary api-create-btn" type="button" :disabled="apiKeyCreating || ownKeyCount >= 5" @click="createApiKey">{{ apiKeyCreating ? 'Creating…' : 'Create key' }}</button>
+                </div>
+                <div v-if="ownKeyCount >= 5" class="settings-hint" style="margin-top:10px;color:var(--danger,#e5484d)">
+                  You have 5 active keys, the most a workspace can hold. Revoke one above to create another.
                 </div>
                 <div class="settings-hint" style="margin-top:10px">
-                  Up to 5 active keys. A key can quote, make and fetch videos and read your plan and balance — nothing else. Revoking stops new requests at once; videos already rendering finish and are charged as normal.
+                  Up to 5 active keys; connected apps don't count. A key can quote, make and fetch videos and read your plan and balance — nothing else. Revoking stops new requests at once; videos already rendering finish and are charged as normal.
                 </div>
               </div>
             </template>

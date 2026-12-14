@@ -84,7 +84,10 @@ class ApiKeyController extends Controller
         // racing at four active keys end with five, not six.
         $issued = DB::transaction(function () use ($user, $validated, $expiresAt): ?array {
             Workspace::query()->whereKey($user->workspace_id)->lockForUpdate()->first();
-            $active = ApiKey::query()->where('workspace_id', $user->workspace_id)->whereNull('revoked_at')->count();
+            // Keys made here count; a connected app's hidden key does not, so reconnecting ChatGPT or Claude never
+            // uses up the workspace's keys (2026-12-14: five old connector keys blocked the owner's first key).
+            $active = ApiKey::query()->where('workspace_id', $user->workspace_id)->whereNull('revoked_at')
+                ->whereNotIn('id', \App\Models\OAuth\OAuthGrant::query()->whereNotNull('api_key_id')->select('api_key_id'))->count();
             if ($active >= self::MAX_ACTIVE) {
                 return null;
             }

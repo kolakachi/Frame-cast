@@ -178,6 +178,20 @@ class DeveloperApiTest extends TestCase
         $asOwner()->postJson('/api/v1/api-keys', ['name' => 'Sixth'])->assertStatus(201);
     }
 
+    /** 2026-12-14: five old ChatGPT connections filled the limit and the owner could not make a key. */
+    public function test_connected_apps_do_not_count_toward_the_key_limit(): void
+    {
+        [$ws, $owner] = $this->tenant(); // one key already issued
+        $client = \App\Models\OAuth\OAuthClient::query()->create(['id' => 'wyvc_test', 'name' => 'ChatGPT', 'redirect_uris' => ['https://chat.openai.com/cb']]);
+        for ($i = 0; $i < 5; $i++) {
+            [$key] = ApiKey::issue((int) $ws->getKey(), (int) $owner->getKey(), 'ChatGPT');
+            \App\Models\OAuth\OAuthGrant::query()->create(['client_id' => $client->getKey(), 'user_id' => $owner->getKey(), 'workspace_id' => $ws->getKey(), 'api_key_id' => $key->getKey(), 'scopes' => ['videos']]);
+        }
+        $asOwner = fn () => $this->withToken($this->sessionToken($owner, $ws));
+        for ($i = 0; $i < 4; $i++) $asOwner()->postJson('/api/v1/api-keys', ['name' => "Key $i"])->assertStatus(201);
+        $asOwner()->postJson('/api/v1/api-keys', ['name' => 'Sixth'])->assertStatus(422)->assertJsonPath('error.code', 'too_many_keys');
+    }
+
     public function test_reads_and_writes_are_limited_separately_per_key(): void
     {
         config(['developer.limits.reads_per_minute' => 3, 'developer.limits.writes_per_minute' => 2]);
