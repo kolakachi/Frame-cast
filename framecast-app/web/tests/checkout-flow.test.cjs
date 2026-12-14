@@ -14,7 +14,7 @@ function harness(file, exposed, overrides = {}) {
     onMounted: callback => callbacks.push(callback), onUnmounted: () => {},
     setTimeout: () => 1, clearTimeout: () => {},
     peekBrief: () => null, clearBrief: () => {}, templateFromLink: () => null,
-    conversion: async () => {}, PLAN_VALUE_USD: {}, forgetCheckoutGate: () => {},
+    conversion: async () => {}, metaEvent: () => {}, PLAN_VALUE_USD: {}, forgetCheckoutGate: () => {},
     useRoute: () => ({ query: { pass: '1' } }),
     useRouter: () => ({ replace: async value => redirects.push(value) }),
     useAuthStore: () => ({ isAuthenticated: true }),
