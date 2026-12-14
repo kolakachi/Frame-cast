@@ -46,4 +46,13 @@ class FreePlanScopeTest extends TestCase
         $this->assertSame(402, $this->answer('POST', 'developer/v1/ugc/videos', 1));
         $this->assertSame(200, $this->answer('GET', 'developer/v1/capabilities', 1));
     }
+
+    /** 2026-12-14: Settings offered free accounts a key form that the scope then refused with "Could not create the key". */
+    public function test_settings_shows_a_free_account_the_plan_wall_not_a_key_form_that_fails(): void
+    {
+        $available = (new \ReflectionClass(\App\Http\Controllers\Api\V1\Developer\ApiKeyController::class))->getMethod('available');
+        $user = (new User)->forceFill(['id' => 9, 'workspace_id' => 1, 'role' => 'owner']);
+        $this->assertFalse($available->invoke(app(\App\Http\Controllers\Api\V1\Developer\ApiKeyController::class), $user));
+        $this->assertSame(402, $this->answer('POST', 'v1/api-keys', 1), 'and the scope still refuses it');
+    }
 }

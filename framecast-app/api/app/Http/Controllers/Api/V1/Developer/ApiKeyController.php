@@ -188,6 +188,9 @@ class ApiKeyController extends Controller
 
     private function available(User $user): bool
     {
+        // A free account makes its one free ad and nothing else (FreePlanScope refuses key creation), so Settings shows
+        // the plan wall instead of a form that fails (2026-12-14). Its connector still reaches Create through OAuth.
+        if (! in_array($user->role, ['super_admin', 'platform_admin'], true) && \App\Services\Create\FreeFirst::freePlan((int) $user->workspace_id)) return false;
         return (bool) app(CreditService::class)->limitFor((int) $user->workspace_id, 'api_access');
     }
 }

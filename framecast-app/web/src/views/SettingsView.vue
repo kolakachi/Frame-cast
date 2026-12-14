@@ -576,7 +576,7 @@ async function createApiKey() {
     apiKeyForm.value = { name: '', expires_in_days: '90', spend_cap_credits: '' }
     await loadApiKeys()
   } catch (err) {
-    apiKeyError.value = err.response?.data?.error?.message ?? 'Could not create the key.'
+    apiKeyError.value = err.response?.data?.error?.message ?? err.response?.data?.message ?? 'Could not create the key.'
   } finally {
     apiKeyCreating.value = false
   }
