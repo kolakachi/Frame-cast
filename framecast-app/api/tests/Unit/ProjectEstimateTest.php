@@ -39,4 +39,17 @@ class ProjectEstimateTest extends TestCase
         $this->assertSame(36, $e['scenes_max'], 'the target of 30 plus a fifth');
         $this->assertGreaterThanOrEqual(32 * $e['breakdown']['voice_per_scene'], $e['credits_max'] - $e['breakdown']['script_and_breakdown'] - $e['breakdown']['export']);
     }
+
+    /** 2026-12-14: a 4-line, 15 s script was squeezed into 3 scenes (one line moved, one dropped) and refused three times. */
+    public function test_a_users_own_short_script_keeps_every_line_in_order(): void
+    {
+        $script = "His hand tilts the mirror.\nIn the mirror, a birthmark catches the light.\n\nHis hand trembles on the wheel.\nHis eyes freeze.";
+        $g = ScenePacing::ownScriptGuidance($script, 15, 'ai_video', true, 5.0);
+        $this->assertStringContainsString('original order', $g);
+        $this->assertStringContainsString('give each line its own scene, in order (4 scenes)', $g);
+        // A long script keeps its order but is not forced to one scene per line.
+        $long = ScenePacing::ownScriptGuidance(implode("\n", array_fill(0, 46, 'A line.')), 180, 'stock_video');
+        $this->assertStringContainsString('original order', $long);
+        $this->assertStringNotContainsString('its own scene', $long);
+    }
 }

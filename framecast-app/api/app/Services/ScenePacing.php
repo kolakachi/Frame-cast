@@ -182,4 +182,24 @@ class ScenePacing
             $note,
         );
     }
+
+    /**
+     * For a script used word for word (2026-12-14). Short videos aim at few scenes, and a 15 s script of four lines
+     * was squeezed into three: the planner moved a line to the front as a hook and dropped another, and the checker
+     * rightly refused the plan three times. A user's own lines keep their order; when there are only a few, each gets
+     * its own scene even above the count.
+     */
+    public static function ownScriptGuidance(string $script, int $durationSeconds, ?string $visualMode, bool $animated = false, ?float $animatedShotSeconds = null, ?float $nicheSeconds = null): string
+    {
+        $lines = array_values(array_filter(array_map('trim', preg_split('/\R+/', $script) ?: []), fn ($l) => $l !== ''));
+        // Against the target, not the upper bound: told "about 3 (2-4 is fine)", the planner aimed at 3 for four lines.
+        $target = self::targetScenes($durationSeconds, $visualMode, $animated, $animatedShotSeconds, $nicheSeconds);
+        $note = "This is the user's own script, used word for word: keep its lines in their original order. Never move a line to the front as a hook, never merge lines out of order, and never leave one out.";
+        $n = count($lines);
+        if ($n >= 2 && $n <= self::MAX_SCENES && $n > $target) {
+            $note .= " It has {$n} lines, so give each line its own scene, in order ({$n} scenes), even though that is more than the count above; shorten each scene's duration so the total stays near the target length.";
+        }
+
+        return $note;
+    }
 }

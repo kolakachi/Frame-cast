@@ -65,6 +65,10 @@ class BreakdownScenesJob implements ShouldQueue
             'structure_guidance' => \App\Services\ScenePacing::structureGuidance($duration),
             'language' => $project->primary_language ?: 'en',
         ];
+        if ($project->source_type === 'script' && ! $project->allow_script_edit) {
+            $variables['scene_guidance'] .= ' '.\App\Services\ScenePacing::ownScriptGuidance((string) $project->script_text, $duration,
+                $project->visual_generation_mode, $animated, $shotSeconds, \App\Models\Niche::secondsFor($niche?->slug));
+        }
         $options = ['usage_context' => [
             'workspace_id' => $project->workspace_id, 'project_id' => $project->getKey(),
             'user_id' => $project->created_by_user_id, 'template' => 'scene_breakdown',
