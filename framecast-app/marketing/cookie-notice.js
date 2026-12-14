@@ -2,7 +2,7 @@
  * WyvStudio cookie notice — minimal GDPR-friendly banner.
  *
  * Shown until the visitor chooses. Essential cookies (login, Kelviq billing,
- * anonymized Sentry errors) are always on. "Allow" also lets Google Ads and
+ * anonymized Sentry errors) are always on. "Allow" also lets Google Ads, Meta and
  * PostHog set cookies to measure our ads and visits; "Essential only" keeps
  * them cookieless (google-ads.js applies the choice through Consent Mode).
  * The choice is kept in localStorage for 180 days. v2 (2026-10-11): the
@@ -53,7 +53,7 @@
       '<div class="wcn-inner">' +
         '<div class="wcn-text">' +
           'We use essential cookies for login and billing, plus anonymized error tracking via Sentry. ' +
-          'With your OK, Google Ads and PostHog also use cookies to measure our ads and site visits. See our <a href="/privacy">Privacy Policy</a>.' +
+          'With your OK, Google Ads, Meta and PostHog also use cookies to measure our ads and site visits. See our <a href="/privacy">Privacy Policy</a>.' +
         '</div>' +
         '<div class="wcn-btns">' +
           '<button type="button" class="wcn-no">Essential only</button>' +

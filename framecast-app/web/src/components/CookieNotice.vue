@@ -48,7 +48,7 @@ onMounted(() => { if (!dismissed()) visible.value = true })
     <div class="wcn-inner">
       <div class="wcn-text">
         We use essential cookies for login and billing, plus anonymized error tracking via Sentry.
-        With your OK, Google Ads also uses cookies to measure our ads. See our
+        With your OK, Google Ads and Meta also use cookies to measure our ads. See our
         <a href="https://wyvstudio.com/privacy" target="_blank" rel="noopener">Privacy Policy</a>.
       </div>
       <div class="wcn-btns">

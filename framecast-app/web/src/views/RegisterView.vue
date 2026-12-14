@@ -5,6 +5,7 @@ import { useAuthStore } from "../stores/auth";
 import api from "../services/api";
 import { peekBrief, clearBrief } from "../services/pendingBrief.js";
 import { conversion } from '../services/googleAds.js';
+import { metaEvent } from '../services/metaPixel.js';
 import { templateFromLink } from '../composables/resumeCheckout.js';
 
 const authStore = useAuthStore();
@@ -105,6 +106,7 @@ async function submit() {
       freeStart && freeOpen.value && !pendingPlan.value
     );
     conversion('signup', { value: 1, email: form.email });
+    metaEvent('CompleteRegistration', { email: form.email });
     if (pendingPlan.value) {
       await router.replace({ name: 'continue-checkout', query: { plan: pendingPlan.value } });
     } else {
