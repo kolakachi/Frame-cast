@@ -1245,7 +1245,10 @@ class CreditService
             $target    = \App\Services\ScenePacing::targetScenes($durationSeconds ?: 60, $visualMode, $animated,
                 $animated ? AnimatedShotPlan::clipSeconds($animateTier, $animationPacing) : null, \App\Models\Niche::secondsFor($nicheSlug));
             $scenesMin = max(\App\Services\ScenePacing::MIN_SCENES, (int) round($target * 0.8));
-            $scenesMax = min(\App\Services\ScenePacing::MAX_SCENES, (int) round($target * 1.2));
+            // The margin stays above the 30-scene target: the breakdown may cut more (up to the parser's limit) rather
+            // than drop the user's script, and the API authorizes only this maximum. Capped at 30, a 3-minute script
+            // cut into 32 scenes ran out of approved credits at scene 31 and the video failed (2026-12-14, ws 45).
+            $scenesMax = min(\App\Services\ScenePacing::PARSER_HARD_LIMIT, (int) round($target * 1.2));
         }
 
         // AI visuals render on ImageAdapterFactory::DEFAULT_MODEL. Price the

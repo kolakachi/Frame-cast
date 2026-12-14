@@ -22,7 +22,7 @@ class AnimatedShotPlanTest extends TestCase
                 $quote = (new CreditService())->estimateProject('prompt', 'A demo', 'ai_video', durationSeconds: 60, animateTier: $tier, animationPacing: $pacing);
                 $target = ScenePacing::targetScenes(60, 'ai_video', true, $clip);
                 $this->assertSame(max(2, (int) round($target * 0.8)), $quote['scenes_min']);
-                $this->assertSame(min(30, (int) round($target * 1.2)), $quote['scenes_max']);
+                $this->assertSame(min(ScenePacing::PARSER_HARD_LIMIT, (int) round($target * 1.2)), $quote['scenes_max']);
                 $imageCost = app(\App\Services\Generation\Image\ImageAdapterFactory::class)->costFor(null);
                 $this->assertSame($imageCost + CreditService::animationCost($tier, CreditService::videoQuality($tier, null), $seconds), $quote['breakdown']['visual_per_scene']);
                 $this->assertSame($clip, $quote['animation_clip_seconds']);

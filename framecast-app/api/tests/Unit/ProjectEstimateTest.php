@@ -30,4 +30,13 @@ class ProjectEstimateTest extends TestCase
         $e = app(CreditService::class)->estimateProject('blank', null, 'ai_images', 'medium', 60);
         $this->assertSame([0, 0], [$e['credits_min'], $e['credits_max']]);
     }
+
+    /** 2026-12-14: a 3-minute script was cut into 32 scenes; the quote stopped at 30 and the voice ran out of approved credits. */
+    public function test_a_long_video_keeps_its_margin_above_thirty_scenes(): void
+    {
+        $e = app(CreditService::class)->estimateProject('script', str_repeat('Find a landlord first. ', 115), 'stock_video', 'medium', 180);
+        $this->assertSame(ScenePacing::MAX_SCENES, ScenePacing::targetScenes(180, 'stock_video'));
+        $this->assertSame(36, $e['scenes_max'], 'the target of 30 plus a fifth');
+        $this->assertGreaterThanOrEqual(32 * $e['breakdown']['voice_per_scene'], $e['credits_max'] - $e['breakdown']['script_and_breakdown'] - $e['breakdown']['export']);
+    }
 }
