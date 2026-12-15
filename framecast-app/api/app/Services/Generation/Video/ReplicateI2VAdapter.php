@@ -42,6 +42,11 @@ class ReplicateI2VAdapter implements I2VAdapter
         int $durationSeconds = 6,
         array $options = []
     ): array {
+        // A character's clip as pencil drawings (SeedanceSketch): Seedance 2.5 through OpenRouter, from no frame.
+        if (! empty($options['sketch_references']) && $tier === 'seedance_25') {
+            return $this->animateFromSketches($prompt, $durationSeconds, $options);
+        }
+
         $apiToken = config('services.replicate.api_token');
         if (! $apiToken) {
             throw new RuntimeException('Replicate API token is not configured (REPLICATE_API_TOKEN).');
@@ -202,6 +207,14 @@ class ReplicateI2VAdapter implements I2VAdapter
      */
     public function pollExisting(string $predictionId): ?string
     {
+        // A pencil-sketch clip made at OpenRouter (SeedanceSketch): asked there, once per sweep.
+        if (str_starts_with($predictionId, 'or:')) {
+            $state = app(OpenRouterVideoAdapter::class)->check(substr($predictionId, 3));
+            if ($state['status'] === 'succeeded') return (string) $state['file'];
+            if ($state['status'] === 'failed') throw new \App\Services\Generation\ProviderFailed(self::sketchFailure($state));
+            return null;
+        }
+
         $apiToken = config('services.replicate.api_token');
         if (! $apiToken) {
             throw new RuntimeException('Replicate API token is not configured (REPLICATE_API_TOKEN).');
@@ -245,10 +258,47 @@ class ReplicateI2VAdapter implements I2VAdapter
     public function cancel(string $predictionId): void
     {
         $apiToken = config('services.replicate.api_token');
-        if (! $apiToken) {
+        // OpenRouter's video jobs cannot be cancelled; an unfinished one is never collected or charged to the user.
+        if (! $apiToken || str_starts_with($predictionId, 'or:')) {
             return;
         }
         rescue(fn () => Http::withToken($apiToken)->acceptJson()->post("https://api.replicate.com/v1/predictions/{$predictionId}/cancel"), report: false);
+    }
+
+    /**
+     * Seedance 2.5 from pencil references through OpenRouter: started, its id ("or:"-prefixed) handed over at once so
+     * a dead worker's clip is collected by the reaper, then waited on as long as a Replicate clip is.
+     */
+    private function animateFromSketches(string $prompt, int $durationSeconds, array $options): array
+    {
+        $openRouter = app(OpenRouterVideoAdapter::class);
+        $duration = self::lengthFor('seedance_25', $durationSeconds);
+        $id = $openRouter->start('seedance25', $prompt, $duration, null, array_values($options['sketch_references']), null,
+            (string) ($options['resolution'] ?? '480p'), self::seedanceShape((string) ($options['aspect_ratio'] ?? '9:16')));
+        $predictionId = 'or:'.$id;
+        if (isset($options['on_prediction_created']) && is_callable($options['on_prediction_created'])) {
+            ($options['on_prediction_created'])($predictionId, 'openrouter:seedance25');
+        }
+        $deadline = time() + self::POLL_TIMEOUT_SECONDS;
+        while (time() < $deadline) {
+            sleep(self::POLL_INTERVAL_SECONDS);
+            $state = $openRouter->check($id);
+            if ($state['status'] === 'succeeded') {
+                return ['provider_key' => 'openrouter:video', 'model_slug' => OpenRouterVideoAdapter::MODELS['seedance25'], 'video_url' => (string) $state['file'],
+                    'duration_seconds' => $duration, 'width' => null, 'height' => null];
+            }
+            if ($state['status'] === 'failed') throw new \App\Services\Generation\ProviderFailed(self::sketchFailure($state));
+        }
+        throw new PredictionStillRunning($predictionId, 'openrouter:seedance25');
+    }
+
+    private static function sketchFailure(array $state): string
+    {
+        if (! empty($state['face_declined']) || ! empty($state['declined'])) {
+            return "This model's content filter declined the clip, even from a drawing of the scene. You were not charged. Try a different model (Veo 3.1 Fast handles the same images).";
+        }
+
+        return 'The video model failed: '.mb_substr((string) ($state['error'] ?? 'unknown error'), 0, 300).' You were not charged.';
     }
 
     /**

@@ -229,7 +229,16 @@ class AnimateSceneJob implements ShouldQueue
                 $motion = $this->checkedPrompt($scene, $sourceAsset, $endAsset);
                 // The voiceover the person speaks (Beta): through Replicate's file store, an audio link it can always read.
                 if ($speakAudio) $options['reference_audio_url'] = \App\Services\Generation\ReplicateFiles::copy($speakAudio, 'scene voiceover');
-                try {
+                // A character's Seedance 2.5 clip goes as pencil drawings, which Seedance renders as real people instead of
+                // declining the photoreal still (SeedanceSketch, owner 2026-12-15). Without a drawing it goes the usual way.
+                $sketch = $sourceAsset && ! $endAsset && \App\Services\Generation\Video\SeedanceSketch::applies($scene, $this->tier, $mode)
+                    ? app(\App\Services\Generation\Video\SeedanceSketch::class)->references($scene, $sourceAsset, (string) $options['aspect_ratio'])
+                    : null;
+                if ($sketch !== null) {
+                    $this->stampAnimationState($scene, ['seedance_sketch' => $sketch['saved'], 'animation_route' => 'seedance_sketch']);
+                    $result = $adapter->animate('', \App\Services\Generation\Video\SeedanceSketch::prompt($sketch['names'], $motion, (string) $scene->visual_prompt),
+                        $this->tier, $this->durationSeconds, $options + ['sketch_references' => $sketch['refs']]);
+                } else try {
                     $result = $adapter->animate($imageUrl, $motion, $this->tier, $this->durationSeconds,
                         $options + ($endAsset ? ['end_image_url' => $this->publicUrlFor($endAsset)] : [])
                         + ($references->isNotEmpty() ? ['reference_image_urls' => $references->map(fn ($a) => $this->publicUrlFor($a))->all()] : []));
@@ -252,7 +261,13 @@ class AnimateSceneJob implements ShouldQueue
             }
 
             // Download the produced video from Replicate's CDN into our storage.
-            $videoBytes = Http::timeout(120)->get($result['video_url'])->body();
+            // A pencil-sketch clip OpenRouter served only with our key was already downloaded to a temp file (SeedanceSketch).
+            if (\App\Services\Generation\Video\OpenRouterVideoAdapter::isOwnDownload((string) $result['video_url'])) {
+                $videoBytes = (string) file_get_contents((string) $result['video_url']);
+                @unlink((string) $result['video_url']);
+            } else {
+                $videoBytes = Http::timeout(120)->get($result['video_url'])->body();
+            }
             if ($videoBytes === '') {
                 throw new RuntimeException('Replicate returned a video URL but the file was empty.');
             }

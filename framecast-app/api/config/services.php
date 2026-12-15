@@ -107,6 +107,11 @@ return [
     // model quality shows in the finished video. Templates that pass images
     // (visual_reference_style, transcribe_document_page, script_from_images)
     // MUST stay off this list — the Replicate text adapter has no vision path.
+    // Classic's Seedance 2.5 clips of a character go as pencil drawings through OpenRouter (SeedanceSketch, 2026-12-15).
+    'classic' => [
+        'seedance_sketch' => (bool) env('CLASSIC_SEEDANCE_SKETCH', true),
+    ],
+
     // The UGC chat (2026-10-10): staff-only until this is on; everyone else keeps the step-by-step form.
     'ugc' => [
         // UGC types whose new production route (native generation, composition, skits, POV hook, reaction) customers get;
