@@ -3089,6 +3089,26 @@ class CreateIntegrationTest extends TestCase
         $this->assertArrayNotHasKey('planning', $health->problems());
     }
 
+    public function test_a_hold_under_review_is_left_to_the_24_hour_release_and_only_unsettled_holds_are_reported(): void
+    {
+        $health = app(\App\Services\Create\CreateHealth::class);
+        $op = fn (string $status, $created, $updated) => tap('op_'.\Illuminate\Support\Str::random(12), fn ($id) => DB::table('api_operations')->insert([
+            'id' => $id, 'workspace_id' => $this->workspace->id, 'pool_workspace_id' => $this->workspace->id, 'quote_id' => \Illuminate\Support\Str::random(32), 'status' => $status, 'authorized_credits' => 90, 'spent_credits' => 84, 'reserved_credits' => 6,
+            'created_at' => $created, 'updated_at' => $updated]));
+        // ws 45, 2026-12-15: a job cut off by a deploy left 6 credits under review; the sweep releases them at 24 hours,
+        // so it is not mailed every hour until then.
+        $review = $op('needs_attention', now()->subHours(5), now()->subHours(4));
+        $this->assertArrayNotHasKey('holds', $health->problems());
+        // Running work silent for 3 hours is stuck: reported.
+        $stuck = $op('running', now()->subHours(5), now()->subHours(4));
+        $this->assertStringContainsString($stuck, $health->problems()['holds']['text'] ?? '');
+        $this->assertStringNotContainsString($review, $health->problems()['holds']['text']);
+        // A review the 24-hour release missed: reported.
+        DB::table('api_operations')->where('id', $stuck)->delete();
+        DB::table('api_operations')->where('id', $review)->update(['created_at' => now()->subHours(26)]);
+        $this->assertStringContainsString($review, $health->problems()['holds']['text'] ?? '');
+    }
+
     public function test_another_workspace_cannot_reach_create_conversations_videos_files_or_worker_inputs(): void
     {
         [$c, , $run] = $this->admitted();

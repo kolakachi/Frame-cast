@@ -58,10 +58,15 @@ class CreateHealth
         if ($stranded->isNotEmpty()) $out['stranded'] = ['title' => 'A Create build lost its worker',
             'text' => $stranded->count().' build(s) need attention and their worker has not confirmed it stopped; each holds a build slot. Runs: '.$ids($stranded).'. See create-worker-recovery-runbook.md.'];
 
-        $holds = DB::table('api_operations')->whereIn('status', ['running', 'needs_attention'])->where('reserved_credits', '>', 0)
-            ->where('updated_at', '<', now()->subHours(3))->get(['id']);
+        // Only holds nothing else will settle: running work silent for 3 hours, or a hold the 24-hour release missed. A
+        // review younger than that is the sweep's job (CreditHolds), which mails once when it releases it; it used to be
+        // reported every hour for a day (ws 45's 6 credits, a job cut off by a deploy, 2026-12-15).
+        $holds = DB::table('api_operations')->where('reserved_credits', '>', 0)
+            ->where(fn ($q) => $q->where(fn ($q) => $q->where('status', 'running')->where('updated_at', '<', now()->subHours(3)))
+                ->orWhere(fn ($q) => $q->whereIn('status', ['running', 'needs_attention'])->where('created_at', '<', now()->subHours(\App\Services\Developer\CreditHolds::REVIEW_HOURS + 1))))
+            ->get(['id']);
         if ($holds->isNotEmpty()) $out['holds'] = ['title' => 'Credit holds left open',
-            'text' => $holds->count().' operation(s) have held credits for over 3 hours: '.collect($holds)->pluck('id')->take(10)->implode(', ').'. Reconcile them; the credits:settle-holds pass keeps only what is uncertain and releases everything after 24 hours.'];
+            'text' => $holds->count().' operation(s) hold credits that will not settle on their own (running work silent for 3 hours, or past the '.\App\Services\Developer\CreditHolds::REVIEW_HOURS.'-hour release): '.collect($holds)->pluck('id')->take(10)->implode(', ').'. Check them with `php artisan api:release-hold`.'];
 
         // Our model account, before it runs dry (Anthropic has no balance API: see ModelBalance).
         if (($b = \App\Services\Vendors\ModelBalance::estimate()) && $b['left'] < (float) config('create.model_balance_warn_usd', 40)) $out['balance'] = ['title' => 'Our Anthropic balance is low',
