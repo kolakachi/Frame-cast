@@ -1390,11 +1390,18 @@ function stepApproveLabel(p, step) {
 async function approveStepNow(p, step) {
   const token = step === 'character' ? characterStep(p)?.token : storyboardStep(p)?.token
   if (!token || stepBusy.value) return
+  // No price shown yet (the first try failed, e.g. during a deploy): fetch it now and show why if it fails again.
+  // It used to be fetched inside stepBusy, which priceStep itself refuses, so the button did nothing (Brett, ws 79, 2026-12-14).
+  if (!stepPrice.value[stepKey(p, step)]?.quote) {
+    await priceStep(p, step)
+    const e = stepPrice.value[stepKey(p, step)]?.error; if (e) error.value = e
+    return
+  }
   stepBusy.value = true
   try {
     await guarded(async () => {
       const shown = stepPrice.value[stepKey(p, step)]?.quote
-      if (!shown) { await priceStep(p, step); return }
+      if (!shown) return
       const r = (await api.post(`${base()}/plans/${p.id}/approve-step`, { step, token, expected_version: conversation.value.version, max_credits: shown.credits_max, idempotency_key: crypto.randomUUID(), variant_count: step === 'storyboard' ? variantCount.value : 1 })).data.data
       // A higher price than the one shown is shown, never charged: the approval is kept and the button updates.
       if (r.needs_confirm) { stepPrice.value = { ...stepPrice.value, [stepKey(p, step)]: { version: conversation.value.version + 1, quote: { credits_max: r.credits_max } } }; await refresh(); return }
