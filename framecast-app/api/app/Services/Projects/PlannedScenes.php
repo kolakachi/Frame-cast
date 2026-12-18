@@ -1,0 +1,110 @@
+<?php
+
+namespace App\Services\Projects;
+
+use App\Services\AnimatedShotPlan;
+use App\Services\CreditService;
+use App\Services\Generation\TTS\RoutingTTSAdapter;
+
+/**
+ * A shot list made as given (owner, 2026-12-18: a drama showrunner writes every shot; the API and MCP take it as is).
+ * Each scene keeps its line (said word for word, or silent), its picture, its character, its voice, its clip length and
+ * its motion. The quote prices exactly these scenes, and the breakdown creates them instead of asking the AI to split a
+ * script.
+ *
+ * A planned scene: ['line' => string, 'visual' => string, 'label'?, 'duration_seconds'?, 'motion'?, 'character_id'?,
+ * 'character_has_photo'?, 'voice'? => ['voice_id' => ..., 'provider' => ...]].
+ */
+final class PlannedScenes
+{
+    /** About how long a line takes to say (2.5 words a second, a breath after), or 4 s for a silent shot. */
+    public static function seconds(string $line): int
+    {
+        $words = str_word_count($line);
+        if ($words === 0) return 4;
+
+        return max(2, min(30, (int) ceil($words / 2.5) + 1));
+    }
+
+    /** The clip length a scene asks for: its own, else the project's pacing. */
+    public static function clipSeconds(array $scene, ?string $pacing): int
+    {
+        return isset($scene['duration_seconds']) ? (int) $scene['duration_seconds'] : AnimatedShotPlan::requestSeconds($pacing);
+    }
+
+    /**
+     * What these scenes cost, as the jobs charge them: the same shape as CreditService::estimateProject, with one exact
+     * figure (min = max), since the scenes are known.
+     */
+    public static function estimate(array $scenes, string $visualMode, ?string $tier, ?string $quality, ?string $pacing, ?string $defaultVoiceId, bool $projectCharacter): array
+    {
+        $images = app(\App\Services\Generation\Image\ImageAdapterFactory::class);
+        $tier = $tier ?: 'quick';
+        $visualTotal = $voiceTotal = 0;
+        $perScene = [];
+        foreach ($scenes as $scene) {
+            $reference = isset($scene['character_id']) ? ! empty($scene['character_has_photo']) : $projectCharacter;
+            $still = $reference ? $images->referenceGenerationCost(null) : $images->costFor(null);
+            $visual = match ($visualMode) {
+                'ai_images', 'ai_broll' => $still,
+                'ai_video' => $still + CreditService::animationCost($tier, CreditService::videoQuality($tier, $quality), self::clipSeconds($scene, $pacing)),
+                default => CreditService::STOCK,
+            };
+            $voiceId = (string) ($scene['voice']['voice_id'] ?? $defaultVoiceId ?? '');
+            $voice = trim((string) ($scene['line'] ?? '')) === '' ? 0
+                : CreditService::ttsCostForEngine(RoutingTTSAdapter::engineFor($voiceId, array_filter(['provider' => $scene['voice']['provider'] ?? null])));
+            $visualTotal += $visual;
+            $voiceTotal += $voice;
+            $perScene[] = ['visual' => $visual, 'voice' => $voice];
+        }
+        $fixed = CreditService::SCRIPT + CreditService::BREAKDOWN + CreditService::EXPORT;
+        $total = $fixed + $visualTotal + $voiceTotal;
+        $n = count($scenes);
+
+        return [
+            'animation_clip_seconds' => $visualMode === 'ai_video' ? AnimatedShotPlan::requestSeconds($pacing) : null,
+            'scenes_min' => $n,
+            'scenes_max' => $n,
+            'credits_min' => $total,
+            'credits_max' => $total,
+            'credits_mid' => $total,
+            'breakdown' => [
+                'script_and_breakdown' => CreditService::SCRIPT + CreditService::BREAKDOWN,
+                'visual_per_scene' => $n ? (int) max(array_column($perScene, 'visual')) : 0,
+                'character_reference' => $projectCharacter || collect($scenes)->contains(fn ($s) => ! empty($s['character_has_photo'])),
+                'voice_per_scene' => $n ? (int) max(array_column($perScene, 'voice')) : 0,
+                'export' => CreditService::EXPORT,
+                'per_scene' => $perScene,
+            ],
+        ];
+    }
+
+    /**
+     * The scene rows the breakdown creates: [scene_type, label, script_text, duration_seconds] like its own, plus the
+     * picture, character, voice and the clip's planned length and motion.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function rows(array $scenes): array
+    {
+        $rows = [];
+        foreach (array_values($scenes) as $i => $scene) {
+            $line = trim((string) ($scene['line'] ?? ''));
+            $rows[] = [
+                'scene_type' => 'narration',
+                'label' => mb_substr((string) ($scene['label'] ?? '') ?: 'Scene '.($i + 1), 0, 120),
+                'script_text' => $line,
+                'duration_seconds' => (float) ($scene['duration_seconds'] ?? self::seconds($line)),
+                'visual_prompt' => mb_substr((string) ($scene['visual'] ?? ''), 0, 2000),
+                'character_id' => isset($scene['character_id']) ? (int) $scene['character_id'] : null,
+                'voice' => is_array($scene['voice'] ?? null) ? array_filter($scene['voice']) : null,
+                'planned' => array_filter([
+                    'planned_duration' => isset($scene['duration_seconds']) ? (int) $scene['duration_seconds'] : null,
+                    'planned_motion' => $scene['motion'] ?? null,
+                ], static fn ($v) => $v !== null),
+            ];
+        }
+
+        return $rows;
+    }
+}

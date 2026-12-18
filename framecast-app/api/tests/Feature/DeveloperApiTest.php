@@ -13,6 +13,7 @@ use App\Models\Scene;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Auth\JwtService;
+use App\Services\CreditService;
 use App\Services\WorkspaceUsageService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\{Bus, DB, Http, Redis, Schema};
@@ -97,6 +98,86 @@ class DeveloperApiTest extends TestCase
         [, $plain] = ApiKey::issue((int) $ws->getKey(), (int) $u->getKey(), 'Member key');
 
         return [$u->fresh(), $plain];
+    }
+
+    /** A drama showrunner's shot list (owner, 2026-12-18): each scene made as written, priced exactly. */
+    public function test_a_shot_list_is_quoted_exactly_and_each_scene_is_made_as_written(): void
+    {
+        [$ws, , $key] = $this->tenant('creator', 5000);
+        DB::table('voice_profiles')->insert([
+            ['workspace_id' => null, 'provider' => 'google', 'name' => 'Kore', 'language' => 'en', 'provider_voice_key' => 'Kore', 'status' => 'active', 'is_cloned' => false, 'created_at' => now(), 'updated_at' => now()],
+            ['workspace_id' => null, 'provider' => 'google', 'name' => 'Puck', 'language' => 'en', 'provider_voice_key' => 'Puck', 'status' => 'active', 'is_cloned' => false, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+        $ada = \App\Models\Character::query()->create(['workspace_id' => $ws->id, 'name' => 'Ada', 'status' => 'active']);
+        $other = $this->tenant()[0];
+        $theirs = \App\Models\Character::query()->create(['workspace_id' => $other->id, 'name' => 'Theirs', 'status' => 'active']);
+        $shots = [
+            ['visual' => 'Wide: a Lagos kitchen at night, Ada alone at the counter, a phone lights up.', 'duration_seconds' => 4, 'motion' => 'slow push in'],
+            ['line' => 'Who gave you this number?', 'visual' => 'MCU, Ada lifts the phone, eyes narrowing.', 'character_id' => $ada->id, 'voice_id' => 'Kore', 'duration_seconds' => 5],
+            ['line' => 'Check the photo I just sent.', 'visual' => 'CU of the phone screen, a photo loading.', 'voice_id' => 'Puck', 'label' => 'The photo'],
+        ];
+        $body = ['scenes' => $shots, 'visual_mode' => 'ai_video', 'animate_tier' => 'happywan', 'animate_quality' => '480p'];
+
+        $q = $this->withToken($key)->postJson('/api/developer/v1/quotes', $body)->assertStatus(201);
+        $images = app(\App\Services\Generation\Image\ImageAdapterFactory::class);
+        // Shot 1: still + 4 s HappyWan 480p, silent. Shot 2: still + 5 s, a line. Shot 3: still + its pacing length, a line.
+        $expected = $images->costFor(null) * 3 + 41 + 51 + CreditService::animationCost('happywan', '480p', \App\Services\AnimatedShotPlan::requestSeconds(null)) + 3 + 3;
+        $this->assertSame(3, $q->json('data.scenes.min'));
+        $this->assertSame(3, $q->json('data.scenes.max'));
+        $this->assertSame($expected, $q->json('data.credits.max'));
+        $this->assertSame($expected, $q->json('data.credits.min'), 'known scenes: one exact price');
+        $this->assertSame(0, $q->json('data.credits.breakdown.per_scene.0.voice'), 'a silent shot is not voiced');
+
+        $id = $this->create($key, $q->json('data.quote_id'))->assertStatus(202)->json('data.video.id');
+        $project = Project::query()->findOrFail($id);
+        $this->assertSame('script', $project->source_type);
+        $this->assertFalse((bool) $project->allow_script_edit, 'the lines are said word for word');
+        $this->assertSame("Who gave you this number?\n\nCheck the photo I just sent.", $project->source_content_raw);
+        $this->assertSame('480p', $project->visual_brief['animate_quality']);
+        $this->assertSame('happywan', $project->visual_brief['animate_tier']);
+        $this->assertCount(3, $project->visual_brief['planned_scenes']);
+
+        // The scene step makes these scenes as given: no AI split.
+        $project->forceFill(['script_text' => $project->source_content_raw, 'default_voice_settings_json' => ['voice_id' => 'Kore']])->save();
+        $ai = \Mockery::mock(\App\Services\Generation\AI\AIGenerationAdapter::class);
+        $ai->shouldNotReceive('generate');
+        \Illuminate\Support\Facades\Event::fake([\App\Events\GenerationProgressed::class]);
+        app()->call([new \App\Jobs\BreakdownScenesJob($id), 'handle'], ['aiGeneration' => $ai]);
+        $scenes = Scene::query()->where('project_id', $id)->orderBy('scene_order')->get();
+        $this->assertCount(3, $scenes);
+        $this->assertSame('', (string) $scenes[0]->script_text);
+        $this->assertSame('Wide: a Lagos kitchen at night, Ada alone at the counter, a phone lights up.', $scenes[0]->visual_prompt);
+        $this->assertSame(['planned_duration' => 4, 'planned_motion' => 'slow push in'], $scenes[0]->image_generation_settings_json);
+        $this->assertSame((int) $ada->id, (int) $scenes[1]->character_id);
+        $this->assertSame('Puck', $scenes[2]->voice_settings_json['voice_id'], "each character's own voice");
+        $this->assertSame('Kore', $scenes[0]->voice_settings_json['voice_id'], 'the default where none is given');
+        $this->assertSame('The photo', $scenes[2]->label);
+        Bus::assertDispatched(\App\Jobs\GenerateVisualBriefJob::class);
+
+        // Refused without spending: another workspace's character, an unknown voice, a resolution the model lacks, no line at all.
+        $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [['line' => 'Hi there.', 'visual' => 'A wave.', 'character_id' => $theirs->id]]] + $body)
+            ->assertStatus(422)->assertJsonPath('error.code', 'invalid_character');
+        $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [['line' => 'Hi there.', 'visual' => 'A wave.', 'voice_id' => 'nope']]] + $body)
+            ->assertStatus(422)->assertJsonPath('error.code', 'invalid_voice');
+        $this->withToken($key)->postJson('/api/developer/v1/quotes', ['animate_quality' => '4k'] + $body)
+            ->assertStatus(422)->assertJsonPath('error.code', 'invalid_animate_quality');
+        $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [['visual' => 'A silent wave.']]] + $body)
+            ->assertStatus(422)->assertJsonPath('error.code', 'invalid_scenes');
+    }
+
+    public function test_capabilities_list_each_video_model_with_its_resolutions(): void
+    {
+        [, , $key] = $this->tenant();
+        $m = $this->withToken($key)->getJson('/api/developer/v1/capabilities')->assertOk()->json('data.video.animate_models.happywan');
+        $this->assertSame('HappyWan', $m['label']);
+        $this->assertSame(['480p' => 51, '720p' => 102, '1080p' => 204], $m['qualities']);
+        $this->assertSame('720p', $m['default_quality']);
+        $this->assertTrue($m['makes_sound']);
+        $this->assertContains('happywan', $this->withToken($key)->getJson('/api/developer/v1/capabilities')->json('data.video.animate_tiers'));
+        // An ai_video quote names the resolution and is priced at it.
+        $low = $this->quote($key, ['visual_mode' => 'ai_video', 'animate_tier' => 'happywan', 'animate_quality' => '480p'])->assertStatus(201)->json('data.credits.max');
+        $high = $this->quote($key, ['visual_mode' => 'ai_video', 'animate_tier' => 'happywan', 'animate_quality' => '1080p'])->assertStatus(201)->json('data.credits.max');
+        $this->assertGreaterThan($low, $high);
     }
 
     public function test_a_revoked_membership_ends_the_key(): void

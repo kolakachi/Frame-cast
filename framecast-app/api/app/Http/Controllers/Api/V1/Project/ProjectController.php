@@ -311,7 +311,7 @@ class ProjectController extends Controller
             'visual_type' => ['nullable', Rule::in(['stock_clip', 'stock_image', 'ai_image', 'waveform'])],
             'visual_generation_mode' => ['nullable', Rule::in(['stock', 'ai_images', 'stock_images', 'waveform', 'ai_video'])],
             // ai_video only: which i2v model animates each scene's still.
-            'animate_tier' => ['nullable', Rule::in(['quick', 'balanced', 'premium', 'seedance_lite', 'seedance_pro', 'veo_fast', 'seedance_25'])],
+            'animate_tier' => ['nullable', Rule::in(['quick', 'balanced', 'premium', 'seedance_lite', 'seedance_pro', 'veo_fast', 'seedance_25', 'happywan'])],
             'animate_quality' => ['nullable', 'string', 'max:16'],
             'animation_pacing' => ['nullable', Rule::in(['short', 'long'])],
             'ai_broll_style' => ['nullable', 'string', 'max:64'],
@@ -576,7 +576,7 @@ class ProjectController extends Controller
             'animate'        => ['nullable', 'boolean'],
             // Must match storeOneShot's tiers — spokesperson included, else the
             // plan/estimate call 422s the moment the user picks Spokesperson.
-            'animation_tier' => ['nullable', 'string', 'in:quick,balanced,premium,seedance_lite,seedance_pro,veo_fast,seedance_25,spokesperson'],
+            'animation_tier' => ['nullable', 'string', 'in:quick,balanced,premium,seedance_lite,seedance_pro,veo_fast,seedance_25,happywan,spokesperson'],
             'scenes_count'   => ['nullable', 'integer', 'min:1', 'max:8'],
             // The plan is written in the language the video will be in,
             // so what the user approves is what they get.
@@ -732,7 +732,7 @@ class ProjectController extends Controller
             // haven't moved to the array form yet (older wizard build).
             'source_image_asset_id'    => ['nullable', 'integer', 'exists:assets,id'],
             'character_id'             => ['nullable', 'integer', 'exists:characters,id'],
-            'animation_tier'           => ['nullable', 'string', 'in:quick,balanced,premium,seedance_lite,seedance_pro,veo_fast,seedance_25,spokesperson'],
+            'animation_tier'           => ['nullable', 'string', 'in:quick,balanced,premium,seedance_lite,seedance_pro,veo_fast,seedance_25,happywan,spokesperson'],
             // Likeness consent — required when the spokesperson tier is picked,
             // since every scene of the run will make a face appear to speak.
             'consent'                  => ['nullable', 'boolean'],

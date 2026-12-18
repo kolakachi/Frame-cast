@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\{Cache, DB};
 class AnimationSpeed
 {
     /** Usual minutes a clip takes, per tier; "slow" is well past this. */
-    public const USUAL = ['quick' => 2, 'balanced' => 3, 'premium' => 5, 'seedance_lite' => 2, 'seedance_pro' => 3, 'veo_fast' => 2, 'seedance_25' => 4];
+    public const USUAL = ['quick' => 2, 'balanced' => 3, 'premium' => 5, 'seedance_lite' => 2, 'seedance_pro' => 3, 'veo_fast' => 2, 'seedance_25' => 4, 'happywan' => 3];
 
     /** @return array<string, array{median_minutes: float, samples: int, slow: bool}> */
     public static function recent(): array

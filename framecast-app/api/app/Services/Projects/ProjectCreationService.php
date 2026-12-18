@@ -388,6 +388,8 @@ class ProjectCreationService
             'animate_quality' => $validated['animate_quality'] ?? null,
         ] : [];
         if ($captionDefaults) $visualBrief['caption_defaults'] = $captionDefaults;
+        // A shot list from the API (PlannedScenes): the breakdown makes these scenes as given.
+        if (! empty($validated['planned_scenes']) && is_array($validated['planned_scenes'])) $visualBrief['planned_scenes'] = array_values($validated['planned_scenes']);
         // "Let me review the script first": the build stops before pictures and voice (ScoreHooksJob) until approved.
         if (! empty($validated['review_script']) && $validated['source_type'] !== 'blank') $visualBrief['script_review'] = 'requested';
 

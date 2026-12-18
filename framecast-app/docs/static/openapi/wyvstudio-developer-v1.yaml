@@ -403,7 +403,8 @@ components:
             context: { type: object, additionalProperties: true }
     QuoteRequest:
       type: object
-      required: [source_type, content, visual_mode]
+      required: [visual_mode]
+      description: "Give source_type and content, or scenes."
       properties:
         source_type: { type: string, enum: [prompt, script, url, product_description, images] }
         image_asset_ids: { type: array, items: { type: integer }, minItems: 1, maxItems: 15, description: "images source only" }
@@ -421,7 +422,24 @@ components:
         content: { type: string, minLength: 10, maxLength: 10000 }
         visual_mode: { type: string, enum: [stock, ai_images, ai_video, waveform] }
         duration_seconds: { type: integer, minimum: 5, maximum: 600, default: 60 }
-        animate_tier: { type: string, enum: [quick, balanced, premium, seedance_lite, seedance_pro, veo_fast, seedance_25], description: "Required for ai_video, forbidden otherwise." }
+        animate_tier: { type: string, enum: [quick, balanced, premium, seedance_lite, seedance_pro, veo_fast, seedance_25, happywan], description: "Required for ai_video, forbidden otherwise." }
+        animate_quality: { type: string, maxLength: 16, description: "ai_video only: the model's resolution (e.g. 480p, 720p, 1080p for happywan) or Kling mode. GET /capabilities lists each under video.animate_models." }
+        scenes:
+          type: array
+          minItems: 1
+          maxItems: 60
+          description: "A shot list, made exactly as given. With scenes, source_type and content are not needed; the lines are said word for word and the quote is exact."
+          items:
+            type: object
+            required: [visual]
+            properties:
+              line: { type: string, maxLength: 1000, description: "Said word for word. Omit for a silent shot." }
+              visual: { type: string, minLength: 3, maxLength: 2000, description: "The shot: who is in frame, action, setting, camera and light." }
+              character_id: { type: integer }
+              voice_id: { type: string, maxLength: 255 }
+              duration_seconds: { type: integer, minimum: 2, maximum: 30 }
+              motion: { type: string, maxLength: 1000 }
+              label: { type: string, maxLength: 120 }
         animation_pacing: { type: string, enum: [short, long] }
         aspect_ratio: { type: string, enum: ["9:16", "1:1", "16:9"], default: "9:16" }
         tone: { type: string, maxLength: 64 }

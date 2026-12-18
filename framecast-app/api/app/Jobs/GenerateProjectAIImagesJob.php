@@ -203,8 +203,11 @@ class GenerateProjectAIImagesJob implements ShouldQueue
         $tier    = (string) ($brief['animate_tier'] ?? 'quick');
         $quality = CreditService::videoQuality($tier, $brief['animate_quality'] ?? null);
 
-        $duration = \App\Services\AnimatedShotPlan::requestSeconds($brief['animation_pacing'] ?? null);
         $fresh = $scene->fresh();
+        // A planned scene's own clip length and motion (PlannedScenes), else the project's pacing.
+        $planned = (array) ($fresh?->image_generation_settings_json ?? []);
+        $duration = (int) ($planned['planned_duration'] ?? 0) ?: \App\Services\AnimatedShotPlan::requestSeconds($brief['animation_pacing'] ?? null);
+        $motion = isset($planned['planned_motion']) ? (string) $planned['planned_motion'] : null;
         if (! $fresh || ! $fresh->visual_asset_id) {
             return; // image did not land — nothing to animate
         }
@@ -225,7 +228,7 @@ class GenerateProjectAIImagesJob implements ShouldQueue
             $project->getKey(),
             $tier,
             $duration,
-            null,
+            $motion,
             quality: $quality,
             sourceAssetId: (int) $fresh->visual_asset_id,
         );

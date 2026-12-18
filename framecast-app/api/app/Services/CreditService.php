@@ -166,6 +166,7 @@ class CreditService
     // which keeps the universal ×2 long-clip rule honest.
     public const VIDEO_VEO_FAST      = 80;   // Veo 3.1 Fast @720p, 4s (~$0.40) — 50%
     public const VIDEO_SEEDANCE_25   = 105;  // Seedance 2.5 @480p, 5s (~$0.514) — 51%
+    public const VIDEO_HAPPYWAN      = 51;   // HappyWan @480p, 5s ($0.25 at OpenRouter) — Seedance 2.5's margin
     // Spokesperson (VEED Fabric) is PER-SECOND — Fabric bills per second, so
     // any flat charge sells long clips below cost (see spokespersonCost). The
     // constant is the 5s minimum, used as the pre-flight/estimate default.
@@ -245,6 +246,16 @@ class CreditService
                 '720p' => ['cr' => 235, 'cogs' => 1.156],
             ],
         ],
+        // Alibaba's HappyWan through OpenRouter (owner, 2026-12-18): $0.05 / $0.10 / $0.20 a second, sound included,
+        // priced at Seedance 2.5's margin (about 204 credits a dollar).
+        'happywan' => [
+            'label' => 'HappyWan', 'param' => 'resolution', 'default' => '720p',
+            'options' => [
+                '480p'  => ['cr' => 51,  'cogs' => 0.25],
+                '720p'  => ['cr' => 102, 'cogs' => 0.50],
+                '1080p' => ['cr' => 204, 'cogs' => 1.00],
+            ],
+        ],
         'balanced' => [
             'label' => 'Hailuo 2.3', 'param' => 'resolution', 'default' => '768p',
             'options' => [
@@ -293,6 +304,7 @@ class CreditService
         'video:seedance_pro'      => 0.75,  // Seedance Pro @1080p, 5s ($0.15/s)
         'video:veo_fast'          => 0.40,  // Veo 3.1 Fast no-audio, 4s ($0.10/s)
         'video:seedance_25'       => 0.514, // Seedance 2.5 @480p non_video_in, 5s ($0.1028/s)
+        'video:happywan'          => 0.25,  // HappyWan @480p via OpenRouter, 5s ($0.05/s)
         'video:premium'           => 0.45,  // Kling 2.1 pro, 5s ($0.09/s)
         'video:spokesperson'      => 0.64,  // Fabric 480p ~8s; actual scales per-second
     ];
@@ -380,10 +392,10 @@ class CreditService
      * Models billed by the second upstream, and the clip length their VIDEO_PRICING credits are for. Their price scales
      * with the length (owner, 2026-11-17: each model's own lengths, priced per second). The others keep 10 s = 2x.
      */
-    public const VIDEO_PER_SECOND_BASE = ['veo_fast' => 4, 'seedance_lite' => 5, 'seedance_pro' => 5, 'seedance_25' => 5];
+    public const VIDEO_PER_SECOND_BASE = ['veo_fast' => 4, 'seedance_lite' => 5, 'seedance_pro' => 5, 'seedance_25' => 5, 'happywan' => 5];
 
     /** What the clip's own sound adds: Veo Fast $0.15/s with it against $0.10/s; Seedance 2.5 one price (2026-11-17). */
-    public const VIDEO_SOUND_MULTIPLIER = ['veo_fast' => 1.5, 'seedance_25' => 1.0];
+    public const VIDEO_SOUND_MULTIPLIER = ['veo_fast' => 1.5, 'seedance_25' => 1.0, 'happywan' => 1.0];
 
     /** Credits for a clip: the tier's quality price, scaled to the length the model will render (and its sound). */
     public static function animationCost(string $tier, ?string $quality, int|float $seconds, bool $withSound = false): int

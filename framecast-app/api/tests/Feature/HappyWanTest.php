@@ -1,0 +1,118 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\CreditService;
+use App\Services\Generation\ProviderFailed;
+use App\Services\Generation\Video\ReplicateI2VAdapter;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+/**
+ * HappyWan in Classic (owner, 2026-12-18): Alibaba's model through OpenRouter, at 480p, 720p or 1080p. These pin what
+ * it is sent, that the chosen resolution is always said (it makes 1080p, its dearest, when none is), its price, and
+ * that its clips are collected and resumed at OpenRouter, never asked of Replicate.
+ */
+class HappyWanTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['cache.default' => 'array', 'services.openrouter.api_key' => 'or-test', 'services.openrouter.url' => 'https://openrouter.test/api/v1']);
+        Http::preventStrayRequests();
+    }
+
+    public function test_it_costs_seedance_25s_margin_by_the_second_at_each_resolution(): void
+    {
+        $this->assertSame(51, CreditService::animationCost('happywan', '480p', 5));
+        $this->assertSame(102, CreditService::animationCost('happywan', '480p', 10));
+        $this->assertSame(102, CreditService::animationCost('happywan', '720p', 5));
+        $this->assertSame(204, CreditService::animationCost('happywan', '1080p', 5));
+        $this->assertSame(102, CreditService::animationCost('happywan', null, 5), 'default 720p');
+        $this->assertSame(51, CreditService::animationCost('happywan', '480p', 5, true), 'sound costs nothing extra');
+        $this->assertSame(0.25, CreditService::animationCogsUsd('happywan', '480p', 5));
+        $this->assertSame(2, ReplicateI2VAdapter::lengthFor('happywan', 1));
+        $this->assertSame(30, ReplicateI2VAdapter::lengthFor('happywan', 40));
+        $this->assertTrue(ReplicateI2VAdapter::takesSound('happywan'));
+        $this->assertTrue(ReplicateI2VAdapter::takesNoImage('happywan'));
+        $this->assertTrue(ReplicateI2VAdapter::takesReferences('happywan'));
+        $this->assertTrue(ReplicateI2VAdapter::takesEndFrame('happywan'));
+    }
+
+    public function test_a_clip_goes_to_openrouter_from_its_start_and_end_frames_at_the_chosen_resolution(): void
+    {
+        Http::fake([
+            'openrouter.test/api/v1/videos' => Http::response(['id' => 'hw-1']),
+            'openrouter.test/api/v1/videos/hw-1' => Http::response(['status' => 'completed', 'urls' => ['https://openrouter.test/signed/hw.mp4']]),
+        ]);
+        $created = null;
+        $r = (new ReplicateI2VAdapter())->animate('https://cdn.test/start.png', 'she turns to the door', 'happywan', 6, [
+            'resolution' => '480p', 'aspect_ratio' => '9:16', 'with_sound' => false, 'end_image_url' => 'https://cdn.test/end.png',
+            'on_prediction_created' => function (string $id) use (&$created) { $created = $id; }]);
+
+        $this->assertSame('or:hw-1', $created, 'kept for the reaper, who asks OpenRouter');
+        $this->assertSame('https://openrouter.test/signed/hw.mp4', $r['video_url']);
+        $this->assertSame('alibaba/happywan', $r['model_slug']);
+        $this->assertSame(6, $r['duration_seconds']);
+        Http::assertSent(function (Request $req) {
+            if ($req->method() !== 'POST') return false;
+            $b = $req->data();
+            return $b['model'] === 'alibaba/happywan' && $b['resolution'] === '480p' && $b['duration'] === 6 && $b['aspect_ratio'] === '9:16'
+                && $b['generate_audio'] === false && $b['prompt'] === 'she turns to the door'
+                && $b['frame_images'][0]['frame_type'] === 'first_frame' && $b['frame_images'][0]['image_url']['url'] === 'https://cdn.test/start.png'
+                && $b['frame_images'][1]['frame_type'] === 'last_frame' && ! isset($b['input_references']);
+        });
+        Http::assertNotSent(fn (Request $req) => str_contains($req->url(), 'replicate.com'));
+    }
+
+    public function test_1080p_and_sound_are_sent_when_chosen_and_references_go_without_a_frame(): void
+    {
+        Http::fake([
+            'openrouter.test/api/v1/videos' => Http::response(['id' => 'hw-2']),
+            'openrouter.test/api/v1/videos/hw-2' => Http::response(['status' => 'completed', 'urls' => ['https://openrouter.test/signed/hw2.mp4']]),
+        ]);
+        (new ReplicateI2VAdapter())->animate('', 'a market at dusk', 'happywan', 5, [
+            'resolution' => '1080p', 'aspect_ratio' => '16:9', 'with_sound' => true, 'reference_image_urls' => ['https://cdn.test/ref.png']]);
+
+        Http::assertSent(function (Request $req) {
+            if ($req->method() !== 'POST') return false;
+            $b = $req->data();
+            return $b['resolution'] === '1080p' && $b['generate_audio'] === true && $b['aspect_ratio'] === '16:9'
+                && ! isset($b['frame_images']) && $b['input_references'][0]['image_url']['url'] === 'https://cdn.test/ref.png';
+        });
+    }
+
+    public function test_an_unknown_resolution_is_sent_as_720p_never_left_to_the_dear_default(): void
+    {
+        Http::fake([
+            'openrouter.test/api/v1/videos' => Http::response(['id' => 'hw-3']),
+            'openrouter.test/api/v1/videos/hw-3' => Http::response(['status' => 'completed', 'urls' => ['https://openrouter.test/signed/hw3.mp4']]),
+        ]);
+        (new ReplicateI2VAdapter())->animate('https://cdn.test/start.png', '', 'happywan', 5, ['resolution' => '4k']);
+
+        Http::assertSent(fn (Request $req) => $req->method() === 'POST' && $req->data()['resolution'] === '720p' && $req->data()['prompt'] !== '');
+    }
+
+    public function test_a_resumed_clip_is_asked_of_openrouter_and_a_decline_names_happywan(): void
+    {
+        Http::fake([
+            'openrouter.test/api/v1/videos' => Http::response(['id' => 'hw-4']),
+            'openrouter.test/api/v1/videos/hw-4' => Http::sequence()
+                ->push(['status' => 'in_progress'])
+                ->push(['status' => 'failed', 'error' => ['message' => 'SensitiveContent detected']]),
+        ]);
+        app(\App\Services\Generation\Video\OpenRouterVideoAdapter::class)->start('happywan', 'p', 5, 'https://cdn.test/s.png', [], null, '480p', '9:16');
+        $adapter = new ReplicateI2VAdapter();
+
+        $this->assertNull($adapter->pollExisting('or:hw-4'), 'still running: asked again next sweep');
+        try {
+            $adapter->pollExisting('or:hw-4');
+            $this->fail('a declined clip fails');
+        } catch (ProviderFailed $e) {
+            $this->assertStringContainsString("HappyWan's content filter declined", $e->getMessage());
+            $this->assertStringContainsString('not charged', $e->getMessage());
+        }
+        Http::assertNotSent(fn (Request $req) => str_contains($req->url(), 'replicate.com'));
+    }
+}

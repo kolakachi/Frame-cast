@@ -32,8 +32,18 @@ class QuoteController extends DeveloperController
         $workspaceId = (int) $user->workspace_id;
 
         $input = $this->validated($request, [
-            'source_type' => ['required', Rule::in(LookupController::SOURCE_TYPES)],
-            'content' => ['required', 'string', 'max:10000'],
+            // A shot list (owner, 2026-12-18): each scene made as given, in order, with its own line, picture, character,
+            // voice, length and motion. The content is then the lines, read word for word.
+            'scenes' => ['nullable', 'array', 'min:1', 'max:'.\App\Services\ScenePacing::PARSER_HARD_LIMIT, 'prohibited_if:visual_mode,waveform'],
+            'scenes.*.line' => ['nullable', 'string', 'max:1000'],
+            'scenes.*.visual' => ['required_with:scenes', 'string', 'min:3', 'max:2000'],
+            'scenes.*.character_id' => ['nullable', 'integer'],
+            'scenes.*.voice_id' => ['nullable', 'string', 'max:255'],
+            'scenes.*.duration_seconds' => ['nullable', 'integer', 'min:2', 'max:30'],
+            'scenes.*.motion' => ['nullable', 'string', 'max:1000'],
+            'scenes.*.label' => ['nullable', 'string', 'max:120'],
+            'source_type' => ['required_without:scenes', Rule::in(LookupController::SOURCE_TYPES)],
+            'content' => ['required_without:scenes', 'string', 'max:10000'],
             'image_asset_ids' => ['required_if:source_type,images', 'prohibited_unless:source_type,images', 'array', 'min:1', 'max:15'],
             'image_asset_ids.*' => ['integer'],
             'visual_mode' => ['required', Rule::in(LookupController::VISUAL_MODES)],
@@ -42,6 +52,8 @@ class QuoteController extends DeveloperController
             'duration_seconds' => ['nullable', 'integer', 'min:5', 'max:600'],
             'animate_tier' => ['required_if:visual_mode,ai_video', 'prohibited_unless:visual_mode,ai_video', Rule::in(CapabilitiesController::ANIMATE_TIERS)],
             'animation_pacing' => ['nullable', 'prohibited_unless:visual_mode,ai_video', Rule::in(['short', 'long'])],
+            // The model's resolution or mode (get_capabilities lists each model's); absent = the model's default.
+            'animate_quality' => ['nullable', 'string', 'max:16', 'prohibited_unless:visual_mode,ai_video'],
             'audiogram' => ['nullable', 'array', 'prohibited_unless:visual_mode,waveform'],
             'audiogram.style' => ['nullable', 'string', 'max:64'],
             'audiogram.color' => ['nullable', 'string', 'max:16'],
@@ -61,6 +73,48 @@ class QuoteController extends DeveloperController
             'platform_target' => ['nullable', Rule::in(LookupController::PLATFORM_TARGETS)],
             'allow_script_edit' => ['nullable', 'boolean'],
         ]);
+
+        if (! empty($input['animate_tier']) && ! empty($input['animate_quality'])
+            && ($options = CreditService::VIDEO_PRICING[$input['animate_tier']]['options'] ?? null) && ! isset($options[$input['animate_quality']])) {
+            return $this->fail('invalid_animate_quality', 'This model takes '.implode(', ', array_keys($options)).'.', 422, ['animate_tier' => $input['animate_tier'], 'animate_quality' => $input['animate_quality']]);
+        }
+
+        $planned = null;
+        if (! empty($input['scenes'])) {
+            $planned = [];
+            // Validated nested data comes back keyed by position but built rule by rule (shots with a line first), so
+            // the order is restored from the keys.
+            $rows = $input['scenes'];
+            ksort($rows);
+            foreach (array_values($rows) as $i => $row) {
+                $scene = array_filter([
+                    'line' => trim((string) ($row['line'] ?? '')),
+                    'visual' => trim((string) $row['visual']),
+                    'label' => trim((string) ($row['label'] ?? '')) ?: null,
+                    'duration_seconds' => isset($row['duration_seconds']) ? (int) $row['duration_seconds'] : null,
+                    'motion' => trim((string) ($row['motion'] ?? '')) ?: null,
+                ], static fn ($v) => $v !== null);
+                if (! empty($row['character_id'])) {
+                    $character = \App\Models\Character::query()->whereKey($row['character_id'])->where('workspace_id', $workspaceId)->where('status', 'active')->first();
+                    if (! $character) return $this->fail('invalid_character', 'No such character in this workspace.', 422, ['scene' => $i + 1, 'character_id' => $row['character_id']]);
+                    $scene['character_id'] = $character->getKey();
+                    $scene['character_has_photo'] = (bool) $character->reference_asset_id;
+                }
+                if (! empty($row['voice_id'])) {
+                    $sceneVoice = VoiceController::resolve($workspaceId, (string) $row['voice_id']);
+                    if (! $sceneVoice) return $this->fail('invalid_voice', 'No such voice in this workspace. List voices with GET /voices.', 422, ['scene' => $i + 1, 'voice_id' => $row['voice_id']]);
+                    $scene['voice'] = ['voice_id' => $sceneVoice->provider_voice_key, 'provider' => $sceneVoice->provider];
+                }
+                $planned[] = $scene;
+            }
+            if (collect($planned)->every(fn ($s) => ($s['line'] ?? '') === '')) {
+                return $this->fail('invalid_scenes', 'At least one scene needs a line to say.', 422);
+            }
+            // A shot list is read word for word, in its own order.
+            $input['source_type'] = 'script';
+            $input['content'] = collect($planned)->pluck('line')->filter()->implode("\n\n");
+            $input['allow_script_edit'] = false;
+        }
 
         // Everything the quote points at must be this workspace's. The
         // creation service checks again; refusing here gives a clear code.
@@ -113,7 +167,9 @@ class QuoteController extends DeveloperController
             return $this->fail('invalid_source_content', $error, 422);
         }
 
-        $duration = (int) ($input['duration_seconds'] ?? 60);
+        $duration = $planned
+            ? (int) collect($planned)->sum(fn ($s) => $s['duration_seconds'] ?? \App\Services\Projects\PlannedScenes::seconds((string) ($s['line'] ?? '')))
+            : (int) ($input['duration_seconds'] ?? 60);
         $maxDuration = $this->credits->maxDurationSeconds($workspaceId);
         if ($maxDuration !== null && $duration > $maxDuration) {
             $plan = $this->credits->planTier($workspaceId);
@@ -140,6 +196,8 @@ class QuoteController extends DeveloperController
             'duration_target_seconds' => $duration,
             'animate_tier' => $input['animate_tier'] ?? null,
             'animation_pacing' => $input['animation_pacing'] ?? null,
+            'animate_quality' => $input['animate_quality'] ?? null,
+            'planned_scenes' => $planned,
             'aspect_ratio' => $input['aspect_ratio'] ?? '9:16',
             'tone' => $input['tone'] ?? null,
             'title' => $input['title'] ?? null,
@@ -156,13 +214,16 @@ class QuoteController extends DeveloperController
             'music_asset_id' => $input['music_asset_id'] ?? null,
         ], static fn (mixed $v): bool => $v !== null);
 
-        $estimate = $this->credits->estimateProject(
+        $estimate = $planned ? \App\Services\Projects\PlannedScenes::estimate($planned, $payload['visual_generation_mode'], $payload['animate_tier'] ?? null,
+            $payload['animate_quality'] ?? null, $payload['animation_pacing'] ?? null, $voice?->provider_voice_key, ! empty($input['character_id']))
+            : $this->credits->estimateProject(
             sourceType: $payload['source_type'],
             sourceContent: $payload['source_content_raw'],
             visualMode: $payload['visual_generation_mode'],
             durationSeconds: $duration,
             animateTier: $payload['animate_tier'] ?? null,
             animationPacing: $payload['animation_pacing'] ?? null,
+            animateQuality: $payload['animate_quality'] ?? null,
             voiceId: $voice?->provider_voice_key,
             usesCharacter: ! empty($input['character_id']),
         );

@@ -28,6 +28,9 @@ class UgcVideoModels
         'hailuo3' => ['label' => 'MiniMax H3', 'id' => 'minimax/hailuo-3', 'per_second' => 19, 'durations' => [5, 15], 'resolution' => '2K', 'refs' => false, 'aspects' => ['9:16', '16:9', '1:1']],
         'veo31_fast' => ['label' => 'Veo 3.1 Fast (new)', 'id' => 'google/veo-3.1-fast', 'per_second' => 15, 'steps' => [4, 6, 8], 'resolution' => '720p', 'refs' => false, 'aspects' => ['9:16', '16:9']],
         'veo31_lite' => ['label' => 'Veo 3.1 Lite', 'id' => 'google/veo-3.1-lite', 'per_second' => 8, 'steps' => [4, 6, 8], 'resolution' => '720p', 'refs' => false, 'aspects' => ['9:16', '16:9']],
+        // HappyWan (owner, 2026-12-18): $0.10 a second at 720p with sound. Keyed apart from Classic's "happywan" engine,
+        // which sends the user's chosen resolution (OpenRouterVideoAdapter::MODELS).
+        'happywan_ugc' => ['label' => 'HappyWan', 'id' => 'alibaba/happywan', 'per_second' => 15, 'durations' => [2, 45], 'resolution' => '720p', 'refs' => true, 'aspects' => ['9:16', '16:9', '1:1']],
         'grok15' => ['label' => 'Grok Imagine Video 1.5', 'id' => 'x-ai/grok-imagine-video-1.5', 'per_second' => 20, 'durations' => [1, 15], 'resolution' => '720p', 'refs' => false, 'aspects' => ['9:16', '16:9', '1:1']],
     ];
 

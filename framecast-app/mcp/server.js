@@ -58,10 +58,11 @@ const INSTRUCTIONS = `WyvStudio makes short branded videos for the user's worksp
 Which tools to use
 - Default: Create, where the Creative Director plans and makes the video. For any request to make a video, ad, promo, explainer or tutorial, use weave_start, then weave_status, then weave_approve. Changes to a Create video go through weave_reply, never the Classic edit tools.
 - UGC ads (a creator or presenter on camera: testimonial, problem and solution, unboxing, before and after, comparison, green screen, ASMR, day in the life, skit, POV hook, reaction) go to the UGC director: ugc_brief with the user's brief, ugc_reply to answer its question or ask for changes, ugc_make once the user approves the pitch's price, then ugc_status.
-- Use the Classic tools (estimate_video, create_video, the get_project/propose_edits/apply_edits editor, export_video, plan_ugc/create_ugc) only when: the user asks for Classic, the composer or a scene-by-scene video; the video is an existing Classic project (a numeric video id); the user wants UGC takes planned shot by shot (an ad analysed with analyze_ugc_reference); or the video is longer than weave_start allows. If unsure, use Create, or the UGC director for a UGC ad.
+- Use the Classic tools (estimate_video, create_video, the get_project/propose_edits/apply_edits editor, export_video, plan_ugc/create_ugc) only when: the user asks for Classic, the composer or a scene-by-scene video; the user (or a skill such as a drama showrunner) already wrote a shot list, which goes to estimate_video as scenes, each made as written; the video is an existing Classic project (a numeric video id); the user wants UGC takes planned shot by shot (an ad analysed with analyze_ugc_reference); or the video is longer than weave_start allows. If unsure, use Create, or the UGC director for a UGC ad.
 - Templates: when the user wants to start from an example ("something like your offer ads", "show me templates"), list them with weave_templates (share each watch_url), then weave_from_template with their product, how closely to follow it (exact, similar or inspired) and their photos. It then goes on like weave_start: weave_status, weave_approve.
 - A reference video (a link or a clip) can be followed exactly, similarly or loosely: pass reference_match to weave_start when the user said which; otherwise the Creative Director asks.
 - If weave_start is refused because Create is unavailable to the workspace, say so and offer the Classic way.
+- Video models in Classic: get_capabilities lists animate_models (Seedance, Veo, Kling, HappyWan and others) with each one's resolutions and the credits a 5-second clip costs at each. When the user names a model or resolution, pass it as animate_tier and animate_quality (estimate_video) or tier and quality (an animate edit); otherwise pick one and say which.
 
 Credits
 - Call get_capabilities first for the balance and plan.
@@ -271,7 +272,7 @@ async function call(token, method, path, body, tool = path) {
 
 const SOURCE_TYPES = ['prompt', 'script', 'url', 'product_description', 'images']
 const VISUAL_MODES = ['stock', 'ai_images', 'ai_video', 'waveform']
-const ANIMATE_TIERS = ['quick', 'balanced', 'premium', 'seedance_lite', 'seedance_pro', 'veo_fast', 'seedance_25']
+const ANIMATE_TIERS = ['quick', 'balanced', 'premium', 'seedance_lite', 'seedance_pro', 'veo_fast', 'seedance_25', 'happywan']
 const ASPECT_RATIOS = ['9:16', '1:1', '16:9']
 
 function buildServer(token, profile = 'full') {
@@ -340,15 +341,25 @@ function buildServer(token, profile = 'full') {
       title: 'Estimate a Classic video',
       description: 'Classic only (see the server instructions; Create via weave_start is the default). Price a scene-by-scene video before making it. Returns a quote_id with the credit range (min/max), scene count, balance, whether the workspace can afford it, and "chosen": the brand kit, channel, niche, character, music and voice it resolved to, by name. Show the quote and the choices to the user; create_video needs the quote_id and the quote expires in 10 minutes. You may pick styles, kits, channels, niches and voices yourself from the list_* tools when the user has not named one. Nothing is built or charged by estimating.',
       inputSchema: z.object({
-        source_type: z.enum(SOURCE_TYPES).describe('"prompt": a brief WyvStudio writes a script from. "script": narration used as-is. "url": a web page or article text. "product_description": copy to sell a product. "images": 1–15 library images become the scenes (needs image_asset_ids and a prompt in content).'),
-        content: z.string().min(10).max(10000).describe('The prompt, script, URL/article text, or product description.'),
+        scenes: z.array(z.object({
+          line: z.string().max(1000).optional().describe('What is said in this shot, word for word (dialogue or narration). Leave out for a silent shot.'),
+          visual: z.string().min(3).max(2000).describe('The shot: who is in frame, the action, the setting, the camera (size, angle, lens, movement) and the light. This becomes the scene\'s picture prompt.'),
+          character_id: z.number().int().optional().describe('From list_characters: the character in this shot, kept the same across shots.'),
+          voice_id: z.string().max(255).optional().describe('From list_voices: who says the line. Give each character their own voice.'),
+          duration_seconds: z.number().int().min(2).max(30).optional().describe('The clip length. Default: long enough to say the line.'),
+          motion: z.string().max(1000).optional().describe('ai_video only: how the shot moves (camera move and action).'),
+          label: z.string().max(120).optional(),
+        })).min(1).max(60).optional().describe('A shot list, made exactly as given: one scene per shot, in order, each with its own line, picture, character, voice, length and motion. Use it when the user or a skill already wrote the shots (a drama episode, a storyboard). source_type and content are then not needed; the lines are said word for word, and the quote is exact.'),
+        source_type: z.enum(SOURCE_TYPES).optional().describe('Not needed with scenes. "prompt": a brief WyvStudio writes a script from. "script": narration used as-is. "url": a web page or article text. "product_description": copy to sell a product. "images": 1–15 library images become the scenes (needs image_asset_ids and a prompt in content).'),
+        content: z.string().min(10).max(10000).optional().describe('The prompt, script, URL/article text, or product description. Not needed with scenes.'),
         image_asset_ids: z.array(z.number().int()).min(1).max(15).optional().describe('source_type images only: ids from list_library type image.'),
         visual_mode: z.enum(VISUAL_MODES).describe('"stock": licensed footage (cheapest). "ai_images": AI stills per scene. "ai_video": AI stills animated (most expensive; needs animate_tier). "waveform": audiogram over a background.'),
         visual_style: z.string().max(64).optional().describe('AI modes only: a style key from get_options (e.g. cinematic, watercolor, anime).'),
         custom_visual_style: z.string().max(500).optional().describe('AI modes only: free-text art direction.'),
         audiogram: z.object({ style: z.string().max(64).optional(), color: z.string().max(16).optional(), bg: z.string().max(32).optional() }).optional().describe('waveform only.'),
         duration_seconds: z.number().int().min(5).max(600).optional().describe('Target length. Default 60. Capped by the plan (see get_capabilities).'),
-        animate_tier: z.enum(ANIMATE_TIERS).optional().describe('ai_video only: the animation model tier. Prices in get_capabilities.'),
+        animate_tier: z.enum(ANIMATE_TIERS).optional().describe('ai_video only: the video model. seedance_25 = Seedance 2.5, veo_fast = Veo 3.1 Fast, happywan = HappyWan (Alibaba; 480p, 720p or 1080p, sound, 2 to 30 s), premium = Kling 2.1, balanced = Hailuo 2.3, quick = Wan 2.5. Each one\'s resolutions and prices: animate_models in get_capabilities.'),
+        animate_quality: z.string().max(16).optional().describe('ai_video only: the model\'s resolution (e.g. "480p", "720p", "1080p") or Kling mode, from animate_models in get_capabilities. Default: the model\'s default.'),
         animation_pacing: z.enum(['short', 'long']).optional().describe('ai_video only: shorter or longer motion clips per scene.'),
         aspect_ratio: z.enum(ASPECT_RATIOS).optional().describe('Default 9:16 (vertical).'),
         tone: z.string().max(64).optional().describe('Narration tone, e.g. "friendly", "authoritative".'),

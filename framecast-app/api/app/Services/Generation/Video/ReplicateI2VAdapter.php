@@ -26,6 +26,7 @@ class ReplicateI2VAdapter implements I2VAdapter
         'seedance_25'   => 'last_frame_image',
         'seedance_lite' => 'last_frame_image',
         'seedance_pro'  => 'last_frame_image',
+        'happywan'      => 'last_frame', // OpenRouter's frame_images (animateOnOpenRouter)
     ];
 
     private const POLL_TIMEOUT_SECONDS  = 360; // i2v can take 3–6 min on premium models
@@ -45,6 +46,10 @@ class ReplicateI2VAdapter implements I2VAdapter
         // A character's clip as pencil drawings (SeedanceSketch): Seedance 2.5 through OpenRouter, from no frame.
         if (! empty($options['sketch_references']) && $tier === 'seedance_25') {
             return $this->animateFromSketches($prompt, $durationSeconds, $options);
+        }
+        // HappyWan is offered through OpenRouter only (owner, 2026-12-18).
+        if ($tier === 'happywan') {
+            return $this->animateOnOpenRouter($imageUrl, $prompt, $durationSeconds, $options);
         }
 
         $apiToken = config('services.replicate.api_token');
@@ -211,7 +216,7 @@ class ReplicateI2VAdapter implements I2VAdapter
         if (str_starts_with($predictionId, 'or:')) {
             $state = app(OpenRouterVideoAdapter::class)->check(substr($predictionId, 3));
             if ($state['status'] === 'succeeded') return (string) $state['file'];
-            if ($state['status'] === 'failed') throw new \App\Services\Generation\ProviderFailed(self::sketchFailure($state));
+            if ($state['status'] === 'failed') throw new \App\Services\Generation\ProviderFailed(self::sketchFailure($state, (string) \Illuminate\Support\Facades\Cache::get('openrouter-video-model:'.substr($predictionId, 3), '')));
             return null;
         }
 
@@ -292,9 +297,41 @@ class ReplicateI2VAdapter implements I2VAdapter
         throw new PredictionStillRunning($predictionId, 'openrouter:seedance25');
     }
 
-    private static function sketchFailure(array $state): string
+    /**
+     * HappyWan through OpenRouter: from the still (and an end still), from words alone, or from reference images. Its id
+     * goes over "or:"-prefixed at once so a dead worker's clip is collected by the reaper, as a pencil-sketch clip is.
+     */
+    private function animateOnOpenRouter(string $imageUrl, string $prompt, int $durationSeconds, array $options): array
+    {
+        $openRouter = app(OpenRouterVideoAdapter::class);
+        $duration = self::lengthFor('happywan', $durationSeconds);
+        $refs = $imageUrl === '' ? array_values(array_filter((array) ($options['reference_image_urls'] ?? []), 'is_string')) : [];
+        $end = $imageUrl !== '' ? ((string) ($options['end_image_url'] ?? '') ?: null) : null;
+        $id = $openRouter->start('happywan', $prompt !== '' ? $prompt : 'subtle natural motion', $duration, $imageUrl !== '' ? $imageUrl : null, $refs, null,
+            (string) ($options['resolution'] ?? '720p'), self::seedanceShape((string) ($options['aspect_ratio'] ?? '9:16')), null, $end, ! empty($options['with_sound']));
+        $predictionId = 'or:'.$id;
+        if (isset($options['on_prediction_created']) && is_callable($options['on_prediction_created'])) {
+            ($options['on_prediction_created'])($predictionId, 'openrouter:happywan');
+        }
+        $deadline = time() + self::POLL_TIMEOUT_SECONDS;
+        while (time() < $deadline) {
+            sleep(self::POLL_INTERVAL_SECONDS);
+            $state = $openRouter->check($id);
+            if ($state['status'] === 'succeeded') {
+                return ['provider_key' => 'openrouter:video', 'model_slug' => OpenRouterVideoAdapter::MODELS['happywan'], 'video_url' => (string) $state['file'],
+                    'duration_seconds' => $duration, 'width' => null, 'height' => null];
+            }
+            if ($state['status'] === 'failed') throw new \App\Services\Generation\ProviderFailed(self::sketchFailure($state, OpenRouterVideoAdapter::MODELS['happywan']));
+        }
+        throw new PredictionStillRunning($predictionId, 'openrouter:happywan');
+    }
+
+    private static function sketchFailure(array $state, string $model = ''): string
     {
         if (! empty($state['face_declined']) || ! empty($state['declined'])) {
+            if ($model === OpenRouterVideoAdapter::MODELS['happywan']) {
+                return "HappyWan's content filter declined this clip. You were not charged. Try a different image or model.";
+            }
             return "This model's content filter declined the clip, even from a drawing of the scene. You were not charged. Try a different model (Veo 3.1 Fast handles the same images).";
         }
 
@@ -464,10 +501,11 @@ class ReplicateI2VAdapter implements I2VAdapter
         'seedance_lite' => ['min' => 4, 'max' => 12],
         'seedance_pro'  => ['min' => 2, 'max' => 12],
         'seedance_25'   => ['min' => 4, 'max' => 30],
+        'happywan'      => ['min' => 2, 'max' => 30],
     ];
 
     /** Models that can make the clip's own sound (speech, effects, ambience). */
-    public const SOUND_TIERS = ['veo_fast', 'seedance_25'];
+    public const SOUND_TIERS = ['veo_fast', 'seedance_25', 'happywan'];
 
     public static function takesSound(string $tier): bool
     {
@@ -488,10 +526,10 @@ class ReplicateI2VAdapter implements I2VAdapter
     }
 
     /** Models whose start image is optional: they make a clip from words alone (or from reference images). */
-    public const NO_IMAGE_TIERS = ['veo_fast', 'seedance_25', 'seedance_lite', 'seedance_pro'];
+    public const NO_IMAGE_TIERS = ['veo_fast', 'seedance_25', 'seedance_lite', 'seedance_pro', 'happywan'];
 
     /** Models that follow reference images (a person or look to keep, not a frame); Replicate's reference_images. */
-    public const REFERENCE_TIERS = ['seedance_25', 'seedance_lite'];
+    public const REFERENCE_TIERS = ['seedance_25', 'seedance_lite', 'happywan'];
 
     public static function takesNoImage(string $tier): bool
     {

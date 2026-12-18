@@ -127,9 +127,9 @@ const TIPS = {
   reference: "Each picture shows the model who or what to keep. Name them in your description if it helps: \"the woman in picture 1 holds the bottle in picture 2\".",
 };
 const MODE_TIERS = {
-  none: ["veo_fast", "seedance_25", "seedance_lite", "seedance_pro"],
-  start_end: ["premium", "veo_fast", "seedance_25", "seedance_lite", "seedance_pro"],
-  reference: ["seedance_25", "seedance_lite"],
+  none: ["veo_fast", "seedance_25", "seedance_lite", "seedance_pro", "happywan"],
+  start_end: ["premium", "veo_fast", "seedance_25", "seedance_lite", "seedance_pro", "happywan"],
+  reference: ["seedance_25", "seedance_lite", "happywan"],
 };
 const imageMode = ref("start");
 watch(() => activeScene.value?.id, () => { imageMode.value = sceneStillThumb.value || videoReference.value ? "start" : "none"; }, { immediate: true });

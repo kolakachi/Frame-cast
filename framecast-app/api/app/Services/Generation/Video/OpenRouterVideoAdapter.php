@@ -16,7 +16,17 @@ use Illuminate\Support\Facades\Http;
  */
 class OpenRouterVideoAdapter
 {
-    public const MODELS = ['seedance25' => 'bytedance/seedance-2.5'];
+    public const MODELS = ['seedance25' => 'bytedance/seedance-2.5', 'happywan' => 'alibaba/happywan'];
+
+    /**
+     * Each model's own limits here (OpenRouter's /api/v1/videos/models): clip lengths and resolutions. HappyWan (Classic's
+     * "happywan" tier, owner 2026-12-18) makes 2 to 45 s at 480p, 720p or 1080p, from words, a first frame, a first and
+     * last frame, or reference images.
+     */
+    private const LIMITS = [
+        'seedance25' => ['min' => 4, 'max' => 30, 'resolutions' => ['480p', '720p']],
+        'happywan' => ['min' => 2, 'max' => 45, 'resolutions' => ['480p', '720p', '1080p']],
+    ];
 
     /** In every error for a presenter Seedance would not render; the chat keys its Omni fallback on it. */
     public const FACE_DECLINED = 'The video model declined this segment: it would not render the presenter from their picture. Nothing was charged.';
@@ -30,19 +40,21 @@ class OpenRouterVideoAdapter
      * @param  list<string>  $referenceImages  data URIs or URLs, at most 9
      * @return string the OpenRouter job id
      */
-    public function start(string $engine, string $prompt, int $seconds, ?string $startFrame, array $referenceImages, ?int $seed, string $resolution, string $aspectRatio, ?string $audioUrl = null): string
+    public function start(string $engine, string $prompt, int $seconds, ?string $startFrame, array $referenceImages, ?int $seed, string $resolution, string $aspectRatio, ?string $audioUrl = null, ?string $endFrame = null, bool $withSound = true): string
     {
         // Seedance 2.5, or one of the UGC models offered through OpenRouter (UgcVideoModels, 2026-10-21): each with its own
         // lengths, size and inputs.
-        $more = \App\Services\Ugc\UgcVideoModels::MODELS[$engine] ?? null;
+        $more = isset(self::MODELS[$engine]) ? null : (\App\Services\Ugc\UgcVideoModels::MODELS[$engine] ?? null);
         $model = self::MODELS[$engine] ?? $more['id'] ?? throw new \InvalidArgumentException('OpenRouter has no '.$engine.' model here.');
+        $limits = self::LIMITS[$engine] ?? self::LIMITS['seedance25'];
         $body = [
             'model' => $model,
             'prompt' => $prompt,
-            'duration' => $more ? \App\Services\Ugc\UgcVideoModels::snap($engine, $seconds) : max(4, min(30, $seconds)),
-            'resolution' => $more ? $more['resolution'] : (in_array($resolution, ['480p', '720p'], true) ? $resolution : '720p'),
+            'duration' => $more ? \App\Services\Ugc\UgcVideoModels::snap($engine, $seconds) : max($limits['min'], min($limits['max'], $seconds)),
+            // Always said outright: HappyWan makes 1080p, its dearest, when none is given.
+            'resolution' => $more ? $more['resolution'] : (in_array($resolution, $limits['resolutions'], true) ? $resolution : '720p'),
             'aspect_ratio' => $aspectRatio,
-            'generate_audio' => true,
+            'generate_audio' => $withSound,
         ];
         // Reference photos only where the model takes them; the others start from the first frame alone.
         if ($more && empty($more['refs'])) { $referenceImages = []; $audioUrl = null; }
@@ -50,6 +62,7 @@ class OpenRouterVideoAdapter
         if ($seed !== null) $body['seed'] = $seed;
         if ($startFrame !== null) {
             $body['frame_images'] = [['type' => 'image_url', 'image_url' => ['url' => $startFrame], 'frame_type' => 'first_frame']];
+            if ($endFrame !== null) $body['frame_images'][] = ['type' => 'image_url', 'image_url' => ['url' => $endFrame], 'frame_type' => 'last_frame'];
         }
         $refs = array_map(fn ($url) => ['type' => 'image_url', 'image_url' => ['url' => $url]], array_slice(array_values($referenceImages), 0, 9));
         if ($audioUrl !== null) $refs[] = ['type' => 'audio_url', 'audio_url' => ['url' => $audioUrl]];
@@ -67,7 +80,7 @@ class OpenRouterVideoAdapter
                 throw new ProviderFailed('The video model declined this segment — its moderation flags some content even in tasteful ads. Nothing was charged; rephrase the framing and retry.');
             }
             \App\Services\Vendors\VendorAlerts::observe('openrouter', 'OpenRouter video submit failed: '.$why, $response->status(), ['kind' => 'video:'.$engine]);
-            $message = ($more['label'] ?? 'Seedance').' submit failed: '.mb_substr($why, 0, 200);
+            $message = ($more['label'] ?? ['happywan' => 'HappyWan'][$engine] ?? 'Seedance').' submit failed: '.mb_substr($why, 0, 200);
             throw ProviderFailed::rejectedAtStart($response->status()) ? new ProviderFailed($message) : new \RuntimeException($message);
         }
         \App\Services\Vendors\VendorAlerts::recovered('openrouter');

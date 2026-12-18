@@ -47,8 +47,8 @@ class BulkAnimateController extends Controller
         }
 
         $validated = $request->validate([
-            'tier'             => ['required', 'string', Rule::in(['quick', 'balanced', 'premium', 'seedance_lite', 'seedance_pro', 'veo_fast', 'seedance_25', 'spokesperson'])],
-            'duration_seconds' => ['sometimes', 'integer', 'min:3', 'max:10'],
+            'tier'             => ['required', 'string', Rule::in(['quick', 'balanced', 'premium', 'seedance_lite', 'seedance_pro', 'veo_fast', 'seedance_25', 'happywan', 'spokesperson'])],
+            'duration_seconds' => ['sometimes', 'integer', 'min:2', 'max:30'],
             'motion_prompt'    => ['sometimes', 'nullable', 'string', 'max:1000'],
             'quality'          => ['sometimes', 'nullable', 'string', 'max:16'],
             // The still EVERY selected scene animates from. Applying an
@@ -68,7 +68,8 @@ class BulkAnimateController extends Controller
         ]);
 
         $isSpokesperson  = $validated['tier'] === 'spokesperson';
-        $durationSeconds = ((int) ($validated['duration_seconds'] ?? 5)) >= 8 ? 10 : 5;
+        // Each model's own lengths, as one scene's animate takes them (a 5-or-10 model still gets 5 or 10).
+        $durationSeconds = \App\Services\Generation\Video\ReplicateI2VAdapter::lengthFor($validated['tier'], (int) ($validated['duration_seconds'] ?? 5));
         $quality         = $isSpokesperson
             ? null
             : CreditService::videoQuality($validated['tier'], $validated['quality'] ?? null);

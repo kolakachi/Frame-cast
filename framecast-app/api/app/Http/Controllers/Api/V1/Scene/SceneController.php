@@ -1418,7 +1418,7 @@ class SceneController extends Controller
         }
 
         $validated = $request->validate([
-            'tier'             => ['required', 'string', \Illuminate\Validation\Rule::in(['quick', 'balanced', 'premium', 'seedance_lite', 'seedance_pro', 'veo_fast', 'seedance_25', 'spokesperson'])],
+            'tier'             => ['required', 'string', \Illuminate\Validation\Rule::in(['quick', 'balanced', 'premium', 'seedance_lite', 'seedance_pro', 'veo_fast', 'seedance_25', 'happywan', 'spokesperson'])],
             // Any length a model takes (owner, 2026-11-17): ReplicateI2VAdapter::lengthFor holds it to the model's own.
             'duration_seconds' => ['sometimes', 'integer', 'min:2', 'max:30'],
             // The clip's own sound (Veo, Seedance 2.5); the scene then plays it (voice_settings_json.clip_sound).
@@ -1452,11 +1452,11 @@ class SceneController extends Controller
         $imageMode = $validated['image_mode'] ?? 'start';
         $referenceAssets = collect();
         if ($imageMode === 'none' && ! \App\Services\Generation\Video\ReplicateI2VAdapter::takesNoImage($validated['tier'])) {
-            return $this->error('needs_start_frame', 'This model needs a start frame. Pick Veo or Seedance to make a video from words alone.', 422);
+            return $this->error('needs_start_frame', 'This model needs a start frame. Pick Veo, Seedance or HappyWan to make a video from words alone.', 422);
         }
         if ($imageMode === 'reference') {
             if (! \App\Services\Generation\Video\ReplicateI2VAdapter::takesReferences($validated['tier'])) {
-                return $this->error('no_references', 'This model can\'t follow reference images. Pick Seedance 2.5 or Seedance 1 Lite.', 422);
+                return $this->error('no_references', 'This model can\'t follow reference images. Pick Seedance 2.5, Seedance 1 Lite or HappyWan.', 422);
             }
             $ids = array_values(array_unique(array_map('intval', $validated['reference_asset_ids'] ?? [])));
             $referenceAssets = \App\Models\Asset::query()->whereIn('id', $ids)->where('workspace_id', $user->workspace_id)->get()
@@ -1470,7 +1470,7 @@ class SceneController extends Controller
         $endAsset = null;
         if (! empty($validated['end_asset_id'])) {
             if (! \App\Services\Generation\Video\ReplicateI2VAdapter::takesEndFrame($validated['tier'])) {
-                return $this->error('no_end_frame', 'This model can\'t end on a chosen frame. Pick Kling, Veo or Seedance to make the video from a storyboard.', 422);
+                return $this->error('no_end_frame', 'This model can\'t end on a chosen frame. Pick Kling, Veo, Seedance or HappyWan to make the video from a storyboard.', 422);
             }
             $endAsset = \App\Models\Asset::query()->whereKey((int) $validated['end_asset_id'])->where('workspace_id', $user->workspace_id)->first();
             if (! $endAsset || str_starts_with((string) $endAsset->mime_type, 'video/') || $endAsset->asset_type === 'video') {

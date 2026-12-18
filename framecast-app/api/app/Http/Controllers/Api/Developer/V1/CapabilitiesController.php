@@ -22,7 +22,7 @@ class CapabilitiesController extends DeveloperController
 {
     public const SOURCE_TYPES = ['prompt', 'script'];
     public const VISUAL_MODES = ['stock', 'ai_images', 'ai_video'];
-    public const ANIMATE_TIERS = ['quick', 'balanced', 'premium', 'seedance_lite', 'seedance_pro', 'veo_fast', 'seedance_25'];
+    public const ANIMATE_TIERS = ['quick', 'balanced', 'premium', 'seedance_lite', 'seedance_pro', 'veo_fast', 'seedance_25', 'happywan'];
     public const ASPECT_RATIOS = ['9:16', '1:1', '16:9'];
 
     public function __construct(
@@ -80,6 +80,19 @@ class CapabilitiesController extends DeveloperController
                 'visual_modes' => LookupController::VISUAL_MODES,
                 'options' => 'GET /options for styles, platforms, languages and every other key; GET /brand-kits, /channels, /niches, /characters, /library?type=image|music|video',
                 'animate_tiers' => self::ANIMATE_TIERS,
+                // Each model by name, its resolutions (or modes) as animate_quality, the default, and the credits a
+                // 5-second clip costs at each (longer clips cost more on per-second models), plus what it can do.
+                'animate_models' => collect(self::ANIMATE_TIERS)->mapWithKeys(fn ($tier) => [$tier => array_filter([
+                    'label' => CreditService::VIDEO_PRICING[$tier]['label'] ?? ['quick' => 'Wan 2.5'][$tier] ?? $tier,
+                    'qualities' => isset(CreditService::VIDEO_PRICING[$tier]) ? collect(CreditService::VIDEO_PRICING[$tier]['options'])
+                        ->map(fn ($o, $q) => CreditService::animationCost($tier, (string) $q, 5))->all() : null,
+                    'default_quality' => CreditService::VIDEO_PRICING[$tier]['default'] ?? null,
+                    'clip_seconds' => \App\Services\Generation\Video\ReplicateI2VAdapter::LENGTHS[$tier] ?? null,
+                    'makes_sound' => \App\Services\Generation\Video\ReplicateI2VAdapter::takesSound($tier),
+                    'from_words_alone' => \App\Services\Generation\Video\ReplicateI2VAdapter::takesNoImage($tier),
+                    'follows_reference_images' => \App\Services\Generation\Video\ReplicateI2VAdapter::takesReferences($tier),
+                    'ends_on_a_frame' => \App\Services\Generation\Video\ReplicateI2VAdapter::takesEndFrame($tier),
+                ], fn ($v) => $v !== null)])->all(),
                 'animation_pacing' => ['short', 'long'],
                 'aspect_ratios' => self::ASPECT_RATIOS,
                 'duration_seconds' => ['min' => 5, 'max' => 600, 'default' => 60],

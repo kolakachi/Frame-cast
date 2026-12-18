@@ -55,11 +55,13 @@ Assistants are told to show you the quote first. Even if one doesn't, it can't s
 
 | Field | Values |
 |---|---|
-| `source_type` | `prompt` (WyvStudio writes the script) or `script` (your narration, used as-is) |
-| `content` | The prompt or script, 10–10,000 characters |
+| `scenes` | A shot list, made exactly as given: 1–60 shots, each with `visual` (the shot, required), and optionally `line` (said word for word; leave out for a silent shot), `character_id`, `voice_id`, `duration_seconds` (2–30), `motion` and `label`. With `scenes`, `source_type` and `content` are not needed and the quote is exact. |
+| `source_type` | `prompt` (WyvStudio writes the script) or `script` (your narration, used as-is). Not needed with `scenes`. |
+| `content` | The prompt or script, 10–10,000 characters. Not needed with `scenes`. |
 | `visual_mode` | `stock` (cheapest), `ai_images`, `ai_video` (needs `animate_tier`) |
 | `duration_seconds` | 5–600, default 60, capped by your plan |
-| `animate_tier` | `quick`, `balanced`, `premium`, `seedance_lite`, `seedance_pro`, `veo_fast`, `seedance_25` |
+| `animate_tier` | The video model: `quick`, `balanced`, `premium`, `seedance_lite`, `seedance_pro`, `veo_fast`, `seedance_25`, `happywan` |
+| `animate_quality` | The model's resolution, such as `480p`, `720p` or `1080p` for `happywan` (`ai_video` only). `get_capabilities` lists each model's resolutions and prices under `animate_models`. |
 | `animation_pacing` | `short` or `long` clips per scene (`ai_video` only) |
 | `aspect_ratio` | `9:16` (default), `1:1`, `16:9` |
 | `tone`, `title`, `content_goal` | Optional text |
