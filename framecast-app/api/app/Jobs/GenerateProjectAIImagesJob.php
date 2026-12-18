@@ -337,7 +337,8 @@ class GenerateProjectAIImagesJob implements ShouldQueue
                 'seed' => $result['seed'],
                 'asset_id' => $asset->getKey(),
                 'source' => 'project_ai_broll',
-            ],
+            // A planned scene's clip length and motion (PlannedScenes) outlive the still; the quote priced them.
+            ] + array_intersect_key((array) ($scene->image_generation_settings_json ?? []), array_flip(['planned_duration', 'planned_motion'])),
         ])->save();
         // Same charge-by-actual-path rule as GenerateAIImageJob (see comment
         // there). Pre-fix this hardcoded AI_MEDIUM for every scene, including

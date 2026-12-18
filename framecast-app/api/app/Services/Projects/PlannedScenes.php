@@ -33,8 +33,9 @@ final class PlannedScenes
     }
 
     /**
-     * What these scenes cost, as the jobs charge them: the same shape as CreditService::estimateProject, with one exact
-     * figure (min = max), since the scenes are known.
+     * What these scenes cost, as the jobs charge them: the same shape as CreditService::estimateProject. The minimum is
+     * the scenes' own price; the maximum held is a tenth more, so a small difference in what a job charges (the first
+     * test lost a scene's planned length and its clip cost 10 credits more, 2026-12-18) never strands the last scene.
      */
     public static function estimate(array $scenes, string $visualMode, ?string $tier, ?string $quality, ?string $pacing, ?string $defaultVoiceId, bool $projectCharacter): array
     {
@@ -66,7 +67,7 @@ final class PlannedScenes
             'scenes_min' => $n,
             'scenes_max' => $n,
             'credits_min' => $total,
-            'credits_max' => $total,
+            'credits_max' => (int) ceil($total * 1.1),
             'credits_mid' => $total,
             'breakdown' => [
                 'script_and_breakdown' => CreditService::SCRIPT + CreditService::BREAKDOWN,

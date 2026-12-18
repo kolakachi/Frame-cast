@@ -177,6 +177,21 @@ class SeedanceSketchTest extends TestCase
         $this->assertSame($first['refs'], $again['refs'], 'the same still is not drawn twice');
     }
 
+    /** HappyWan's first test (2026-12-18): a clip the video's approved credits did not cover left its scene "animating". */
+    public function test_a_refused_charge_frees_the_scene_with_the_reason(): void
+    {
+        Event::fake([\App\Events\GenerationProgressed::class]);
+        $scene = $this->scene(null);
+        $scene->forceFill(['image_generation_settings_json' => ['animation_in_progress' => true, 'animation_tier' => 'happywan']])->save();
+
+        (new AnimateSceneJob($scene->id, $scene->project_id, 'happywan', 5))->failed(new \App\Services\Developer\OperationBudgetExceeded());
+
+        $s = $scene->fresh()->image_generation_settings_json;
+        $this->assertFalse($s['animation_in_progress']);
+        $this->assertStringContainsString("approved credits don't cover this clip", $s['animation_last_error']);
+        $this->assertStringContainsString('not charged', $s['animation_last_error']);
+    }
+
     public function test_the_adapter_sends_the_drawings_to_openrouter_and_collects_the_clip_there(): void
     {
         Http::fake([

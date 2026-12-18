@@ -51,6 +51,25 @@ class AnimatedShotPlanTest extends TestCase
         }
     }
 
+    /** A shot list's scene (PlannedScenes) animates for its own length and motion, at the chosen resolution. */
+    public function test_a_planned_scene_animates_for_its_own_length_and_motion(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        $method = new \ReflectionMethod(\App\Jobs\GenerateProjectAIImagesJob::class, 'chainAnimationIfConfigured');
+        $project = new \App\Models\Project(['visual_generation_mode' => 'ai_video',
+            'visual_brief' => ['animate_tier' => 'happywan', 'animate_quality' => '480p', 'animation_pacing' => 'short']]);
+        $project->id = 42;
+        $scene = \Mockery::mock(\App\Models\Scene::class)->makePartial();
+        $scene->id = 7;
+        $scene->visual_asset_id = 99;
+        $scene->image_generation_settings_json = ['planned_duration' => 4, 'planned_motion' => 'slow push in', 'source' => 'project_ai_broll'];
+        $scene->shouldReceive('fresh')->once()->andReturnSelf();
+        $scene->shouldReceive('save')->once()->andReturn(true);
+        $method->invoke(new \App\Jobs\GenerateProjectAIImagesJob(42), $project, $scene);
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class,
+            fn ($job) => $job->durationSeconds === 4 && $job->motionPrompt === 'slow push in' && $job->tier === 'happywan' && $job->quality === '480p');
+    }
+
     public function test_unselected_or_legacy_pacing_keeps_short_animation_requests(): void
     {
         $this->assertSame(5, AnimatedShotPlan::requestSeconds(null));

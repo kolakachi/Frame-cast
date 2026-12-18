@@ -124,8 +124,8 @@ class DeveloperApiTest extends TestCase
         $expected = $images->costFor(null) * 3 + 41 + 51 + CreditService::animationCost('happywan', '480p', \App\Services\AnimatedShotPlan::requestSeconds(null)) + 3 + 3;
         $this->assertSame(3, $q->json('data.scenes.min'));
         $this->assertSame(3, $q->json('data.scenes.max'));
-        $this->assertSame($expected, $q->json('data.credits.max'));
-        $this->assertSame($expected, $q->json('data.credits.min'), 'known scenes: one exact price');
+        $this->assertSame($expected, $q->json('data.credits.min'), 'known scenes: their own price');
+        $this->assertSame((int) ceil($expected * 1.1), $q->json('data.credits.max'), 'a tenth held over it');
         $this->assertSame(0, $q->json('data.credits.breakdown.per_scene.0.voice'), 'a silent shot is not voiced');
 
         $id = $this->create($key, $q->json('data.quote_id'))->assertStatus(202)->json('data.video.id');

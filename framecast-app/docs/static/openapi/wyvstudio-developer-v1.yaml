@@ -428,7 +428,7 @@ components:
           type: array
           minItems: 1
           maxItems: 60
-          description: "A shot list, made exactly as given. With scenes, source_type and content are not needed; the lines are said word for word and the quote is exact."
+          description: "A shot list, made exactly as given. With scenes, source_type and content are not needed; the lines are said word for word and the quote is priced scene by scene."
           items:
             type: object
             required: [visual]

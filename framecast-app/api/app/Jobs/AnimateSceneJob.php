@@ -468,6 +468,17 @@ class AnimateSceneJob implements ShouldQueue
         app(\App\Services\UgcPassTakeService::class)->releaseProject($this->projectId);
 
         $this->recordFailureTrace($exception, 'scene', $this->sceneId, null, $this->projectId);
+        // The charge was refused before anything started (the video's approved credits are spent): nothing runs at a
+        // provider and nothing was billed, so the scene is freed with the reason, not left "animating" (2026-12-18).
+        if ($exception instanceof \App\Services\Developer\OperationBudgetExceeded) {
+            rescue(function () {
+                $scene = Scene::query()->find($this->sceneId);
+                if (! $scene) return;
+                $why = "This video's approved credits don't cover this clip, so it was not made. You were not charged; animate the scene again to approve it.";
+                $this->stampAnimationState($scene, ['animation_in_progress' => false, 'animation_last_error' => $why]);
+                GenerationProgressed::dispatch($this->projectId, 'animation', 'failed', $why, ['scene_id' => $this->sceneId]);
+            }, report: false);
+        }
         // Covers the paths the catch block can't: retries exhausted, timeout,
         // worker killed. Without it a shared batch leaves scenes stuck
         // "animating" with no job left to finish them.
