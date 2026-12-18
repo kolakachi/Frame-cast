@@ -210,9 +210,11 @@ class GenerateTTSJob implements ShouldQueue, \App\Services\Developer\RepeatableA
                     $scene->image_generation_settings_json = $imgSettings;
                 }
 
+                // A shot-list scene keeps the length it was written with, unless its line runs longer.
+                $planned = (float) (($scene->image_generation_settings_json ?? [])['planned_duration'] ?? 0);
                 $scene->forceFill([
                     // A scene playing only its clip's sound runs as long as the clip, whatever the narration's length.
-                    'duration_seconds' => ($voiceSettings['clip_sound'] ?? 'off') === 'only' ? $scene->duration_seconds : $audio['duration_seconds'],
+                    'duration_seconds' => ($voiceSettings['clip_sound'] ?? 'off') === 'only' ? $scene->duration_seconds : max((float) $audio['duration_seconds'], $planned),
                     'voice_settings_json' => $voiceSettings,
                     'image_generation_settings_json' => $scene->image_generation_settings_json,
                     'status' => $this->shouldFinalizeProject ? $scene->status : 'edited',

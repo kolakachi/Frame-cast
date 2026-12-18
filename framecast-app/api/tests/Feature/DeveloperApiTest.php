@@ -154,6 +154,15 @@ class DeveloperApiTest extends TestCase
         $this->assertSame('The photo', $scenes[2]->label);
         Bus::assertDispatched(\App\Jobs\GenerateVisualBriefJob::class);
 
+        // A short line keeps the scene at its written length (its clip is that long); a longer one stretches it.
+        foreach ([[1, 1.88, 5.0], [2, 6.5, 6.5]] as [$i, $read, $expectedLength]) {
+            $tts = \Mockery::mock(\App\Services\Generation\TTS\TTSAdapter::class);
+            $tts->shouldReceive('synthesize')->once()->andReturn(['audio_url' => 'minio://read.mp3', 'duration_seconds' => $read, 'provider_key' => 'test', 'provider_voice_id' => 'Kore']);
+            $this->app->instance(\App\Services\Generation\TTS\TTSAdapter::class, $tts);
+            app()->call([new \App\Jobs\GenerateTTSJob($id, [$scenes[$i]->id], false), 'handle']);
+            $this->assertEqualsWithDelta($expectedLength, (float) $scenes[$i]->fresh()->duration_seconds, 0.01, "scene $i length");
+        }
+
         // Refused without spending: another workspace's character, an unknown voice, a resolution the model lacks, no line at all.
         $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [['line' => 'Hi there.', 'visual' => 'A wave.', 'character_id' => $theirs->id]]] + $body)
             ->assertStatus(422)->assertJsonPath('error.code', 'invalid_character');
