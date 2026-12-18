@@ -57,6 +57,42 @@ class VideoEndHoldTest extends TestCase
         }
     }
 
+    /** A shot-list scene runs its written length when its line is shorter (2026-12-18 HappyWan test: 5 s shot cut to its 1.9 s line). */
+    public function test_a_planned_scene_runs_its_written_length_past_a_shorter_line(): void
+    {
+        $dir = sys_get_temp_dir().'/planned-hold-'.bin2hex(random_bytes(6));
+        mkdir($dir);
+        try {
+            $this->command(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=64x64:r=30:d=5', '-c:v', 'libx264', $dir.'/clip.mp4']);
+            $this->command(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1.9', $dir.'/voice.wav']);
+            $renderer = new class {
+                use RendersExportScenes;
+                protected function materializeAsset(Asset $asset, string $tempDir, string $prefix): string
+                {
+                    $path = $tempDir.'/'.$prefix.'.'.pathinfo($asset->storage_url, PATHINFO_EXTENSION);
+                    copy($asset->storage_url, $path);
+                    return $path;
+                }
+                public function render(string $dir, array $settings): string
+                {
+                    return $this->renderSceneSegment(new Project(), new Scene([
+                        'duration_seconds' => 1.9, 'caption_settings_json' => ['enabled' => false], 'image_generation_settings_json' => $settings,
+                    ]), new Asset(['asset_type' => 'video', 'storage_url' => $dir.'/clip.mp4']),
+                        new Asset(['storage_url' => $dir.'/voice.wav', 'duration_seconds' => 1.9]), null, ['width' => 64, 'height' => 64], $dir, 0, 0, 5);
+                }
+            };
+            foreach ([[['planned_duration' => 5], 5.0], [[], 1.9]] as [$settings, $expected]) {
+                $probe = json_decode($this->command(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,duration', '-of', 'json', $renderer->render($dir, $settings)]), true);
+                foreach ($probe['streams'] as $stream) {
+                    $this->assertEqualsWithDelta($expected, (float) $stream['duration'], 0.1, $stream['codec_type']);
+                }
+            }
+        } finally {
+            foreach (glob($dir.'/*') as $path) unlink($path);
+            rmdir($dir);
+        }
+    }
+
     public function test_animated_pacing_no_longer_assumes_replay(): void
     {
         $this->assertSame(12, ScenePacing::targetScenes(60, 'ai_video', true));

@@ -62,7 +62,9 @@ trait RendersExportScenes
         $visualIsVideo = $visualAsset !== null
             && ($visualAsset->asset_type === 'video' || str_starts_with((string) $visualAsset->mime_type, 'video/'));
         if ($clipSound === 'only' && $visualIsVideo) $audioAsset = null;
-        $duration = max(1.0, (float) ($audioAsset?->duration_seconds ?: $scene->duration_seconds ?: 3.0));
+        // A shot-list scene (PlannedScenes) runs at least the length it was written with; a longer line stretches it.
+        $plannedSeconds = (float) data_get($scene->image_generation_settings_json, 'planned_duration', 0);
+        $duration = max(1.0, $plannedSeconds, (float) ($audioAsset?->duration_seconds ?: $scene->duration_seconds ?: 3.0));
 
         if ($scene->visual_type === 'waveform') {
             return $this->renderAudiogramSegment(
@@ -113,7 +115,7 @@ trait RendersExportScenes
             if ($audioAsset) {
                 $audioPath = $this->materializeAsset($audioAsset, $tempDir, 'audio-'.$index);
                 $cleanupPaths[] = $audioPath;
-                $duration = max(0.1, $this->probeMediaDuration($audioPath) ?? $duration);
+                $duration = max(0.1, $plannedSeconds, $this->probeMediaDuration($audioPath) ?? $duration);
                 $durationForFilter = $this->formatFilterDuration($duration);
             }
 
