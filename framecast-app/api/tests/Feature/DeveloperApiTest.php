@@ -123,7 +123,7 @@ class DeveloperApiTest extends TestCase
         $images = app(\App\Services\Generation\Image\ImageAdapterFactory::class);
         // Shot 1: still + 4 s HappyWan 480p, silent. Shot 2: still + 5 s, a line. Shot 3: still + its pacing length, a line.
         // Shots 2 and 3 have a character and a line, so they are spoken: each 5 s clip is lip-synced (12 credits a second).
-        $expected = $images->costFor(null) * 3 + 41 + 51 + CreditService::animationCost('happywan', '480p', \App\Services\AnimatedShotPlan::requestSeconds(null)) + 3 + 3 + 60 + 60;
+        $expected = $images->costFor(null) * 3 + CreditService::animationCost('happywan', '480p', 4) + CreditService::animationCost('happywan', '480p', 5) + CreditService::animationCost('happywan', '480p', \App\Services\AnimatedShotPlan::requestSeconds(null)) + 3 + 3 + 60 + 60;
         $this->assertSame(3, $q->json('data.scenes.min'));
         $this->assertSame(3, $q->json('data.scenes.max'));
         $this->assertSame($expected, $q->json('data.credits.min'), 'known scenes: their own price');
@@ -197,7 +197,7 @@ class DeveloperApiTest extends TestCase
         [, , $key] = $this->tenant();
         $m = $this->withToken($key)->getJson('/api/developer/v1/capabilities')->assertOk()->json('data.video.animate_models.happywan');
         $this->assertSame('HappyWan', $m['label']);
-        $this->assertSame(['480p' => 51, '720p' => 102, '1080p' => 204], $m['qualities']);
+        $this->assertSame(['480p' => 22, '720p' => 44, '1080p' => 87], $m['qualities'], 'HappyWan at cost: $0.05/$0.10/$0.20 a second at 1.15 cents a credit');
         $this->assertSame('720p', $m['default_quality']);
         $this->assertTrue($m['makes_sound']);
         $this->assertContains('happywan', $this->withToken($key)->getJson('/api/developer/v1/capabilities')->json('data.video.animate_tiers'));

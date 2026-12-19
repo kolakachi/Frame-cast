@@ -246,14 +246,15 @@ class CreditService
                 '720p' => ['cr' => 235, 'cogs' => 1.156],
             ],
         ],
-        // Alibaba's HappyWan through OpenRouter (owner, 2026-12-18): $0.05 / $0.10 / $0.20 a second, sound included,
-        // priced at Seedance 2.5's margin (about 204 credits a dollar).
+        // Alibaba's HappyWan through OpenRouter (owner, 2026-12-18): $0.05 / $0.10 / $0.20 a second, sound included.
+        // Charged at cost since 2026-12-19 (owner: "charge happywan video generation as is for now", after Higgsfield sold
+        // it near list price): the provider's price at 1.15 cents a credit, as Create's at-cost work is (FAIR credits).
         'happywan' => [
             'label' => 'HappyWan', 'param' => 'resolution', 'default' => '720p',
             'options' => [
-                '480p'  => ['cr' => 51,  'cogs' => 0.25],
-                '720p'  => ['cr' => 102, 'cogs' => 0.50],
-                '1080p' => ['cr' => 204, 'cogs' => 1.00],
+                '480p'  => ['cr' => 22,  'cogs' => 0.25],
+                '720p'  => ['cr' => 44,  'cogs' => 0.50],
+                '1080p' => ['cr' => 87,  'cogs' => 1.00],
             ],
         ],
         'balanced' => [

@@ -144,7 +144,7 @@ const ANIMATE_TIER_OPTIONS = [
   { key: 'quick',         label: 'Wan 2.5',       sub: '480p · balanced', cr: 50 },
   { key: 'veo_fast',      label: 'Veo 3.1 Fast',  sub: 'Google · sharp motion', cr: 80 },
   { key: 'premium',       label: 'Kling Pro',     sub: 'pro mode · cinematic', cr: 100 },
-  { key: 'happywan',      label: 'HappyWan',      sub: 'Alibaba · 720p · sound', cr: 102 },
+  { key: 'happywan',      label: 'HappyWan',      sub: 'Alibaba · 720p · sound', cr: 44 },
   { key: 'seedance_25',   label: 'Seedance 2.5',  sub: 'ByteDance flagship', cr: 105 },
   { key: 'seedance_pro',  label: 'Seedance Pro',  sub: '1080p · sharpest', cr: 125 },
 ]

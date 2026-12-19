@@ -1419,7 +1419,7 @@ export function useEditorCore() {
   const clipCheck = ref(null);
   const animateError = ref("");
   // Credits per short clip; long clip doubles. Mirror the backend cost calc exactly.
-  const ANIMATE_TIER_COSTS_5S = { quick: 50, balanced: 35, premium: 100, seedance_lite: 30, seedance_pro: 125, veo_fast: 80, seedance_25: 105, happywan: 102, spokesperson: 0 };
+  const ANIMATE_TIER_COSTS_5S = { quick: 50, balanced: 35, premium: 100, seedance_lite: 30, seedance_pro: 125, veo_fast: 80, seedance_25: 105, happywan: 44, spokesperson: 0 };
   // User-selectable quality per tier — mirrors CreditService::VIDEO_PRICING.
   // Each option: { value (sent as `quality`), label, cr (base-clip credits) }.
   const ANIMATE_QUALITY_OPTIONS = {
@@ -1431,7 +1431,7 @@ export function useEditorCore() {
     // Veo bills per second regardless of resolution — 1080p costs the same.
     veo_fast:      [{ value: "720p", label: "720p", cr: 80 }, { value: "1080p", label: "1080p", cr: 80 }],
     seedance_25:   [{ value: "480p", label: "480p", cr: 105 }, { value: "720p", label: "720p", cr: 235 }],
-    happywan:      [{ value: "480p", label: "480p", cr: 51 }, { value: "720p", label: "720p", cr: 102 }, { value: "1080p", label: "1080p", cr: 204 }],
+    happywan:      [{ value: "480p", label: "480p", cr: 22 }, { value: "720p", label: "720p", cr: 44 }, { value: "1080p", label: "1080p", cr: 87 }],
   };
   const ANIMATE_QUALITY_DEFAULT = { quick: "480p", seedance_lite: "720p", balanced: "768p", seedance_pro: "1080p", premium: "pro", veo_fast: "720p", seedance_25: "480p", happywan: "720p" };
   const animateQuality = ref("480p");

@@ -23,14 +23,16 @@ class HappyWanTest extends TestCase
         Http::preventStrayRequests();
     }
 
-    public function test_it_costs_seedance_25s_margin_by_the_second_at_each_resolution(): void
+    /** At cost since 2026-12-19: $0.05 / $0.10 / $0.20 a second at 1.15 cents a credit, by the second. */
+    public function test_it_costs_its_provider_price_by_the_second_at_each_resolution(): void
     {
-        $this->assertSame(51, CreditService::animationCost('happywan', '480p', 5));
-        $this->assertSame(102, CreditService::animationCost('happywan', '480p', 10));
-        $this->assertSame(102, CreditService::animationCost('happywan', '720p', 5));
-        $this->assertSame(204, CreditService::animationCost('happywan', '1080p', 5));
-        $this->assertSame(102, CreditService::animationCost('happywan', null, 5), 'default 720p');
-        $this->assertSame(51, CreditService::animationCost('happywan', '480p', 5, true), 'sound costs nothing extra');
+        $this->assertSame(22, CreditService::animationCost('happywan', '480p', 5));
+        $this->assertSame(44, CreditService::animationCost('happywan', '480p', 10));
+        $this->assertSame(36, CreditService::animationCost('happywan', '480p', 8), '8 s at $0.40');
+        $this->assertSame(44, CreditService::animationCost('happywan', '720p', 5));
+        $this->assertSame(87, CreditService::animationCost('happywan', '1080p', 5));
+        $this->assertSame(44, CreditService::animationCost('happywan', null, 5), 'default 720p');
+        $this->assertSame(22, CreditService::animationCost('happywan', '480p', 5, true), 'sound costs nothing extra');
         $this->assertSame(0.25, CreditService::animationCogsUsd('happywan', '480p', 5));
         $this->assertSame(2, ReplicateI2VAdapter::lengthFor('happywan', 1));
         $this->assertSame(30, ReplicateI2VAdapter::lengthFor('happywan', 40));
