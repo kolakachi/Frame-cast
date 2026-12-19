@@ -66,6 +66,8 @@ class LipSyncSceneJob implements ShouldQueue
         $sourceId = $visualId === $outputId ? (int) ($img['lipsync_source_asset_id'] ?? 0) : $visualId;
         $source = $sourceId ? Asset::query()->find($sourceId) : null;
         if (! $source || ($source->asset_type !== 'video' && ! str_starts_with((string) $source->mime_type, 'video/'))) return null;
+        // A clip from a model that speaks the line itself (HappyWan, NativeSpeech) is never lip-synced (owner, 2026-12-19).
+        if (\App\Services\Generation\Video\NativeSpeech::madeSpeaking($source)) return null;
         // This clip and voice already failed once: left unsynced until one of them changes, never retried in a loop.
         if (($img['lipsync_failed_pair'] ?? null) === "{$sourceId}:{$audioId}") return null;
 

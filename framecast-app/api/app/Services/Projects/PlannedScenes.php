@@ -5,6 +5,7 @@ namespace App\Services\Projects;
 use App\Services\AnimatedShotPlan;
 use App\Services\CreditService;
 use App\Services\Generation\TTS\RoutingTTSAdapter;
+use App\Services\Generation\Video\NativeSpeech;
 
 /**
  * A shot list made as given (owner, 2026-12-18: a drama showrunner writes every shot; the API and MCP take it as is).
@@ -14,7 +15,8 @@ use App\Services\Generation\TTS\RoutingTTSAdapter;
  *
  * A planned scene: ['line' => string, 'visual' => string, 'label'?, 'duration_seconds'?, 'motion'?, 'character_id'?,
  * 'character_ids'? (the whole cast, main character first, when more than one), 'character_has_photo'?, 'voice'? => ['voice_id' => ..., 'provider' => ...],
- * 'delivery'? => 'spoken' (the character on screen says the line, lip-synced: LipSyncSceneJob) | 'narration' (a voiceover)].
+ * 'delivery'? => 'spoken' (the character on screen says the line: lip-synced (LipSyncSceneJob), or said in the clip by a
+ * model that speaks (NativeSpeech)) | 'narration' (a voiceover), 'spoken_voice'? => 'ours' | 'model' (NativeSpeech)].
  */
 final class PlannedScenes
 {
@@ -56,13 +58,15 @@ final class PlannedScenes
             $voiceId = (string) ($scene['voice']['voice_id'] ?? $defaultVoiceId ?? '');
             $voice = trim((string) ($scene['line'] ?? '')) === '' ? 0
                 : CreditService::ttsCostForEngine(RoutingTTSAdapter::engineFor($voiceId, array_filter(['provider' => $scene['voice']['provider'] ?? null])));
-            // A spoken line is lip-synced onto its clip for the clip's length, or the line's when that runs longer.
-            $lipsync = $visualMode === 'ai_video' && ($scene['delivery'] ?? 'narration') === 'spoken' && trim((string) ($scene['line'] ?? '')) !== ''
+            // A spoken line is lip-synced onto its clip for the clip's length, or the line's when that runs longer. A model
+            // that speaks the line itself (HappyWan) says it in the clip, with no lip-sync (NativeSpeech).
+            $spoken = $visualMode === 'ai_video' && ($scene['delivery'] ?? 'narration') === 'spoken' && trim((string) ($scene['line'] ?? '')) !== '';
+            $lipsync = $spoken && ! NativeSpeech::applies($tier)
                 ? \App\Jobs\LipSyncSceneJob::cost(max(self::clipSeconds($scene, $pacing), self::seconds((string) $scene['line'])))
                 : 0;
             $visualTotal += $visual + $lipsync;
             $voiceTotal += $voice;
-            $perScene[] = ['visual' => $visual, 'voice' => $voice, 'lipsync' => $lipsync];
+            $perScene[] = ['visual' => $visual, 'voice' => $voice, 'lipsync' => $lipsync] + ($spoken ? ['spoken' => true] : []);
         }
         $fixed = CreditService::SCRIPT + CreditService::BREAKDOWN + CreditService::EXPORT;
         $total = $fixed + $visualTotal + $voiceTotal;
@@ -84,10 +88,13 @@ final class PlannedScenes
                 // Lip-sync is its own line, so the total adds up from what is shown (2026-12-19: an agent summed the
                 // pictures and voices, found the total 888 credits higher, and nothing said why).
                 'lip_sync' => (int) array_sum(array_column($perScene, 'lipsync')),
-                'spoken_scenes' => count(array_filter($perScene, fn ($s) => $s['lipsync'] > 0)),
+                'spoken_scenes' => count(array_filter($perScene, fn ($s) => ! empty($s['spoken']))),
                 'notes' => array_values(array_filter([
                     array_sum(array_column($perScene, 'lipsync')) > 0
                         ? 'lip_sync: '.count(array_filter($perScene, fn ($s) => $s['lipsync'] > 0)).' spoken lines are lip-synced onto their clips at '.CreditService::VIDEO_LIPSYNC_PER_SECOND.' credits a second. A line with a character is spoken unless the shot says delivery: "narration" (a voiceover, no lip-sync).'
+                        : null,
+                    NativeSpeech::applies($tier) && collect($perScene)->contains(fn ($s) => ! empty($s['spoken']))
+                        ? 'spoken: '.count(array_filter($perScene, fn ($s) => ! empty($s['spoken']))).' lines are said by the character inside the clip itself (no lip-sync, nothing extra). spoken_voice "ours" (default) sends the character\'s voice as the clip\'s audio reference so they sound the same in every shot; "model" lets the video model pick a voice. The clip\'s own sound is the scene\'s sound.'
                         : null,
                     'credits_min = script_and_breakdown + export + every scene\'s visual + voice + lipsync; credits_max holds a tenth more.',
                 ])),
@@ -115,7 +122,7 @@ final class PlannedScenes
                 'visual_prompt' => mb_substr((string) ($scene['visual'] ?? ''), 0, 2000),
                 'character_id' => isset($scene['character_id']) ? (int) $scene['character_id'] : null,
                 'character_ids' => count((array) ($scene['character_ids'] ?? [])) > 1 ? array_map('intval', $scene['character_ids']) : null,
-                'voice' => array_filter((is_array($scene['voice'] ?? null) ? $scene['voice'] : []) + ['delivery' => $scene['delivery'] ?? null]) ?: null,
+                'voice' => array_filter((is_array($scene['voice'] ?? null) ? $scene['voice'] : []) + ['delivery' => $scene['delivery'] ?? null, 'spoken_voice' => $scene['spoken_voice'] ?? null]) ?: null,
                 'planned' => array_filter([
                     'planned_duration' => isset($scene['duration_seconds']) ? (int) $scene['duration_seconds'] : null,
                     'planned_motion' => $scene['motion'] ?? null,

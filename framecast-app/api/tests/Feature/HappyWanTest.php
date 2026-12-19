@@ -85,6 +85,29 @@ class HappyWanTest extends TestCase
         });
     }
 
+    /** A spoken line's voice goes as an audio reference; refused with it, the clip starts once more without it. */
+    public function test_a_spoken_lines_voice_goes_as_an_audio_reference_and_a_refusal_of_it_retries_without(): void
+    {
+        Http::fake([
+            'openrouter.test/api/v1/videos' => Http::sequence()
+                ->push(['error' => ['message' => 'audio references are not supported with frame images']], 400)
+                ->push(['id' => 'hw-5']),
+            'openrouter.test/api/v1/videos/hw-5' => Http::response(['status' => 'completed', 'urls' => ['https://openrouter.test/signed/hw5.mp4']]),
+        ]);
+        $r = (new ReplicateI2VAdapter())->animate('https://cdn.test/start.png', 'Edmond says: "Mercedes."', 'happywan', 5, [
+            'resolution' => '480p', 'aspect_ratio' => '16:9', 'with_sound' => true, 'reference_audio_url' => 'https://cdn.test/line.mp3']);
+
+        $this->assertSame('https://openrouter.test/signed/hw5.mp4', $r['video_url']);
+        $posts = collect(Http::recorded())->map(fn ($pair) => $pair[0])->filter(fn (Request $req) => $req->method() === 'POST')->values();
+        $this->assertCount(2, $posts);
+        $first = $posts[0]->data();
+        $this->assertSame([['type' => 'audio_url', 'audio_url' => ['url' => 'https://cdn.test/line.mp3']]], $first['input_references']);
+        $this->assertSame('first_frame', $first['frame_images'][0]['frame_type'], 'with the still as its first frame');
+        $this->assertTrue($first['generate_audio']);
+        $this->assertArrayNotHasKey('input_references', $posts[1]->data(), 'the retry goes without the voice');
+        $this->assertSame('Edmond says: "Mercedes."', $posts[1]->data()['prompt'], 'and still says the line');
+    }
+
     public function test_an_unknown_resolution_is_sent_as_720p_never_left_to_the_dear_default(): void
     {
         Http::fake([

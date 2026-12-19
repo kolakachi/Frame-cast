@@ -103,6 +103,8 @@ class DeveloperApiTest extends TestCase
     /** A drama showrunner's shot list (owner, 2026-12-18): each scene made as written, priced exactly. */
     public function test_a_shot_list_is_quoted_exactly_and_each_scene_is_made_as_written(): void
     {
+        // More quotes here than a minute's write allowance: the limits are pinned elsewhere.
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
         [$ws, , $key] = $this->tenant('creator', 5000);
         DB::table('voice_profiles')->insert([
             ['workspace_id' => null, 'provider' => 'google', 'name' => 'Kore', 'language' => 'en', 'provider_voice_key' => 'Kore', 'status' => 'active', 'is_cloned' => false, 'created_at' => now(), 'updated_at' => now()],
@@ -122,20 +124,25 @@ class DeveloperApiTest extends TestCase
         $q = $this->withToken($key)->postJson('/api/developer/v1/quotes', $body)->assertStatus(201);
         $images = app(\App\Services\Generation\Image\ImageAdapterFactory::class);
         // Shot 1: still + 4 s HappyWan 480p, silent. Shot 2: still + 5 s, a line. Shot 3: still + its pacing length, a line.
-        // Shots 2 and 3 have a character and a line, so they are spoken: each 5 s clip is lip-synced (12 credits a second).
-        $expected = $images->costFor(null) * 3 + CreditService::animationCost('happywan', '480p', 4) + CreditService::animationCost('happywan', '480p', 5) + CreditService::animationCost('happywan', '480p', \App\Services\AnimatedShotPlan::requestSeconds(null)) + 3 + 3 + 60 + 60;
+        // Shots 2 and 3 have a character and a line, so they are spoken: HappyWan says them in the clip, with no lip-sync.
+        $expected = $images->costFor(null) * 3 + CreditService::animationCost('happywan', '480p', 4) + CreditService::animationCost('happywan', '480p', 5) + CreditService::animationCost('happywan', '480p', \App\Services\AnimatedShotPlan::requestSeconds(null)) + 3 + 3;
         $this->assertSame(3, $q->json('data.scenes.min'));
         $this->assertSame(3, $q->json('data.scenes.max'));
         $this->assertSame($expected, $q->json('data.credits.min'), 'known scenes: their own price');
         $this->assertSame((int) ceil($expected * 1.1), $q->json('data.credits.max'), 'a tenth held over it');
         $this->assertSame(0, $q->json('data.credits.breakdown.per_scene.0.voice'), 'a silent shot is not voiced');
         $this->assertSame(0, $q->json('data.credits.breakdown.per_scene.0.lipsync'), 'a silent shot is not lip-synced');
-        $this->assertSame(60, $q->json('data.credits.breakdown.per_scene.1.lipsync'), "a character's line is spoken: its 5 s clip lip-synced");
-        $this->assertSame(120, $q->json('data.credits.breakdown.lip_sync'), 'lip-sync is its own line, so the total adds up from what is shown');
+        $this->assertSame(0, $q->json('data.credits.breakdown.per_scene.1.lipsync'), "a character's line is spoken by HappyWan itself: no lip-sync");
+        $this->assertSame(0, $q->json('data.credits.breakdown.lip_sync'));
         $this->assertSame(2, $q->json('data.credits.breakdown.spoken_scenes'));
         $b = $q->json('data.credits.breakdown');
         $this->assertSame($q->json('data.credits.min'), $b['script_and_breakdown'] + $b['export'] + array_sum(array_column($b['per_scene'], 'visual')) + array_sum(array_column($b['per_scene'], 'voice')) + $b['lip_sync']);
-        $this->assertStringContainsString('delivery: "narration"', $b['notes'][0]);
+        $this->assertStringContainsString('spoken_voice "ours"', $b['notes'][0], 'the quote says the clip speaks the line, and in whose voice');
+        // On a model that cannot speak, the same spoken line is lip-synced (12 credits a second), as its own line.
+        $synced = $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [$shots[1]], 'animate_tier' => 'seedance_lite', 'animate_quality' => null] + $body)->assertStatus(201);
+        $this->assertSame(60, $synced->json('data.credits.breakdown.per_scene.0.lipsync'), 'its 5 s clip lip-synced');
+        $this->assertSame(60, $synced->json('data.credits.breakdown.lip_sync'));
+        $this->assertStringContainsString('delivery: "narration"', $synced->json('data.credits.breakdown.notes.0'));
         // Told to be narration, the same line is a voiceover and costs no sync.
         $narrated = $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [array_merge($shots[1], ['delivery' => 'narration'])]] + $body)->assertStatus(201);
         $this->assertSame(0, $narrated->json('data.credits.breakdown.per_scene.0.lipsync'));
@@ -166,6 +173,8 @@ class DeveloperApiTest extends TestCase
         $this->assertSame([(int) $bo->id, (int) $ada->id], $scenes[2]->character_ids, 'everyone in the two-shot is kept');
         $this->assertSame('Puck', $scenes[2]->voice_settings_json['voice_id'], "each character's own voice");
         $this->assertSame('spoken', $scenes[1]->voice_settings_json['delivery'], 'the character on screen says the line');
+        $this->assertSame('ours', $scenes[1]->voice_settings_json['spoken_voice'], 'in our voice unless the shot asks for the model\'s');
+        $this->assertSame(5, $scenes[2]->image_generation_settings_json['planned_duration'], 'a spoken HappyWan clip is long enough for its line');
         $this->assertSame('narration', $scenes[0]->voice_settings_json['delivery'], 'a silent shot is narration (silence)');
         $this->assertSame('Kore', $scenes[0]->voice_settings_json['voice_id'], 'the default where none is given');
         $this->assertSame('The photo', $scenes[2]->label);

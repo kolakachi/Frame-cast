@@ -41,6 +41,7 @@ class QuoteController extends DeveloperController
             'scenes.*.character_ids' => ['nullable', 'array', 'max:3'],
             'scenes.*.character_ids.*' => ['integer', 'distinct'],
             'scenes.*.delivery' => ['nullable', 'in:narration,spoken'],
+            'scenes.*.spoken_voice' => ['nullable', 'in:ours,model'],
             'scenes.*.voice_id' => ['nullable', 'string', 'max:255'],
             'scenes.*.duration_seconds' => ['nullable', 'integer', 'min:2', 'max:30'],
             'scenes.*.motion' => ['nullable', 'string', 'max:1000'],
@@ -117,10 +118,17 @@ class QuoteController extends DeveloperController
                     return $this->fail('invalid_scenes', 'A spoken shot needs a line to say.', 422, ['scene' => $i + 1]);
                 }
                 if ($delivery === 'spoken' && ($input['visual_mode'] ?? null) !== 'ai_video') {
-                    if (! empty($row['delivery'])) return $this->fail('invalid_scenes', 'Spoken lines are lip-synced onto clips: use visual_mode ai_video, or delivery narration.', 422, ['scene' => $i + 1]);
+                    if (! empty($row['delivery'])) return $this->fail('invalid_scenes', 'Spoken lines are said by the character in a clip: use visual_mode ai_video, or delivery narration.', 422, ['scene' => $i + 1]);
                     $delivery = 'narration';
                 }
                 $scene['delivery'] = $delivery;
+                // A model that speaks the line itself (HappyWan, NativeSpeech, owner 2026-12-19): in our voice unless the
+                // shot asks for the model's, and in a clip long enough to say it.
+                if ($delivery === 'spoken' && \App\Services\Generation\Video\NativeSpeech::applies($input['animate_tier'] ?? null)) {
+                    $scene['spoken_voice'] = (string) ($row['spoken_voice'] ?? '') ?: 'ours';
+                    $scene['duration_seconds'] = \App\Services\Generation\Video\NativeSpeech::clipSeconds(
+                        \App\Services\Projects\PlannedScenes::clipSeconds($scene, $input['animation_pacing'] ?? null), (string) $scene['line']);
+                }
                 if (! empty($row['voice_id'])) {
                     $sceneVoice = VoiceController::resolve($workspaceId, (string) $row['voice_id']);
                     if (! $sceneVoice) return $this->fail('invalid_voice', 'No such voice in this workspace. List voices with GET /voices.', 422, ['scene' => $i + 1, 'voice_id' => $row['voice_id']]);

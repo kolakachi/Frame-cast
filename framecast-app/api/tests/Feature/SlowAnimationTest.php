@@ -220,6 +220,73 @@ class SlowAnimationTest extends TestCase
         }
     }
 
+    /**
+     * A spoken line on HappyWan is said by the clip itself (owner, 2026-12-19): in our voice, sent as its audio reference;
+     * in the model's own when the shot asks; voiced first when it has no voice yet. The clip's sound is the scene's sound
+     * and it is never lip-synced.
+     */
+    public function test_a_spoken_line_on_happywan_is_said_by_the_clip_in_our_voice_without_lip_sync(): void
+    {
+        Event::fake([\App\Events\GenerationProgressed::class]);
+        \Illuminate\Support\Facades\Bus::fake([\App\Jobs\TranscribeAssetJob::class, \App\Jobs\LipSyncSceneJob::class, \App\Jobs\GenerateTTSJob::class]);
+        Schema::table('scenes', function (Blueprint $t) { $t->text('script_text')->nullable(); $t->text('voice_settings_json')->nullable(); $t->float('duration_seconds')->nullable(); });
+        $calls = [];
+        $this->app->instance(I2VAdapter::class, new class($calls) implements I2VAdapter {
+            public function __construct(public array &$calls) {}
+            public function animate(string $imageUrl, string $prompt, string $tier = 'quick', int $durationSeconds = 6, array $options = []): array
+            {
+                $this->calls[] = ['prompt' => $prompt, 'options' => $options];
+                return ['provider_key' => 'openrouter:video', 'model_slug' => 'alibaba/happywan', 'video_url' => 'https://openrouter.test/clip.mp4', 'duration_seconds' => 6, 'width' => null, 'height' => null];
+            }
+            public function providerKey(): string { return 'fake'; }
+            public function pollExisting(string $predictionId): ?string { return null; }
+        });
+        Http::fake(['openrouter.test/*' => Http::response('mp4-bytes')]);
+        $storage = \Mockery::mock(\App\Services\Media\StorageService::class);
+        $storage->shouldReceive('put')->andReturn('b2://clip.mp4');
+        $storage->shouldReceive('extractPath')->andReturn(null);
+        $this->app->instance(\App\Services\Media\StorageService::class, $storage);
+        $line = 'Who gave you this number?';
+        $make = function (array $voice) use ($line) {
+            [$scene, $ws] = $this->scene();
+            $scene->forceFill(['script_text' => $line, 'voice_settings_json' => $voice + ['voice_id' => 'Kore', 'delivery' => 'spoken'], 'duration_seconds' => 4])->save();
+            app()->call([new AnimateSceneJob($scene->id, $scene->project_id, 'happywan', 6, 'she leans in', quality: '480p', prechecked: true), 'handle']);
+
+            return [$scene->fresh(), $ws];
+        };
+
+        // Our voice: the line as voiced is the clip's audio reference.
+        $voiceAsset = Asset::query()->create(['asset_type' => 'audio', 'title' => 'line', 'storage_url' => 'https://cdn.test/line.mp3', 'mime_type' => 'audio/mpeg', 'duration_seconds' => 2]);
+        [$scene, $ws] = $make(['audio_asset_id' => $voiceAsset->id]);
+        $sent = $calls[0];
+        $this->assertSame('https://cdn.test/line.mp3', $sent['options']['reference_audio_url']);
+        $this->assertTrue($sent['options']['with_sound'], 'a clip that speaks is made with sound');
+        $this->assertStringContainsString('word for word: "'.$line.'"', $sent['prompt']);
+        $this->assertStringContainsString('in the voice of the reference audio', $sent['prompt']);
+        $this->assertStringStartsWith('she leans in', $sent['prompt']);
+        $this->assertSame('only', $scene->voice_settings_json['clip_sound'], "the clip's sound is the scene's sound");
+        $this->assertEqualsWithDelta(6.0, (float) $scene->duration_seconds, 0.01, 'the scene runs as long as the clip');
+        $this->assertContains('speaks_line', Asset::query()->find($scene->visual_asset_id)->tags);
+        $this->assertSame('ours', $scene->image_generation_settings_json['spoken_by_clip']);
+        $this->assertNull(\App\Jobs\LipSyncSceneJob::pending($scene), 'never lip-synced');
+        \Illuminate\Support\Facades\Bus::assertNotDispatched(\App\Jobs\LipSyncSceneJob::class);
+        \Illuminate\Support\Facades\Bus::assertNotDispatchedSync(\App\Jobs\GenerateTTSJob::class);
+        $this->assertSame(1000 - 27, $this->credits($ws), '6 s of HappyWan 480p at cost; no lip-sync charge');
+
+        // The model's voice: the line in the prompt, no audio reference.
+        [$scene] = $make(['spoken_voice' => 'model']);
+        $this->assertArrayNotHasKey('reference_audio_url', $calls[1]['options']);
+        $this->assertStringContainsString('word for word: "'.$line.'"', $calls[1]['prompt']);
+        $this->assertStringNotContainsString('reference audio', $calls[1]['prompt']);
+        $this->assertSame('model', $scene->image_generation_settings_json['spoken_by_clip']);
+
+        // Not voiced yet: voiced first (here the voice fails to come, so the model's voice says it rather than no clip).
+        [$scene] = $make([]);
+        \Illuminate\Support\Facades\Bus::assertDispatchedSync(\App\Jobs\GenerateTTSJob::class, fn ($j) => $j->sceneIds === [$scene->id] && ! $j->shouldFinalizeProject);
+        $this->assertArrayNotHasKey('reference_audio_url', $calls[2]['options']);
+        $this->assertSame('only', $scene->voice_settings_json['clip_sound']);
+    }
+
     public function test_an_unreachable_socket_server_cannot_fail_paid_work(): void
     {
         Broadcast::shouldReceive('queue')->andThrow(new RuntimeException('Pusher error: cURL error 7: Failed to connect to reverb'));

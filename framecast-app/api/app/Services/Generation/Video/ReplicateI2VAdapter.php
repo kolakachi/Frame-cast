@@ -307,8 +307,19 @@ class ReplicateI2VAdapter implements I2VAdapter
         $duration = self::lengthFor('happywan', $durationSeconds);
         $refs = $imageUrl === '' ? array_values(array_filter((array) ($options['reference_image_urls'] ?? []), 'is_string')) : [];
         $end = $imageUrl !== '' ? ((string) ($options['end_image_url'] ?? '') ?: null) : null;
-        $id = $openRouter->start('happywan', $prompt !== '' ? $prompt : 'subtle natural motion', $duration, $imageUrl !== '' ? $imageUrl : null, $refs, null,
-            (string) ($options['resolution'] ?? '720p'), self::seedanceShape((string) ($options['aspect_ratio'] ?? '9:16')), null, $end, ! empty($options['with_sound']));
+        // The voice a spoken line is said in (NativeSpeech): an audio reference, which costs nothing extra.
+        $audio = (string) ($options['reference_audio_url'] ?? '') ?: null;
+        $start = fn (?string $audioUrl) => $openRouter->start('happywan', $prompt !== '' ? $prompt : 'subtle natural motion', $duration, $imageUrl !== '' ? $imageUrl : null, $refs, null,
+            (string) ($options['resolution'] ?? '720p'), self::seedanceShape((string) ($options['aspect_ratio'] ?? '9:16')), $audioUrl, $end, ! empty($options['with_sound']) || $audioUrl !== null);
+        try {
+            $id = $start($audio);
+        } catch (\App\Services\Generation\ProviderFailed $e) {
+            // Refused with the voice attached (a 4xx: nothing is made or billed): once more without it, so the line is still
+            // said, in a voice HappyWan picks. A moderation refusal is the same either way and stands.
+            if ($audio === null || stripos($e->getMessage(), 'declined') !== false) throw $e;
+            \Illuminate\Support\Facades\Log::warning('happywan: audio reference refused, retrying without it', ['error' => mb_substr($e->getMessage(), 0, 300)]);
+            $id = $start(null);
+        }
         $predictionId = 'or:'.$id;
         if (isset($options['on_prediction_created']) && is_callable($options['on_prediction_created'])) {
             ($options['on_prediction_created'])($predictionId, 'openrouter:happywan');

@@ -101,6 +101,9 @@ class AnimateSceneJob implements ShouldQueue
         // what we'd refund if the user cancels.
         $quality = \App\Services\CreditService::videoQuality($this->tier, $this->quality);
         $withSound = $this->withSound ?? (bool) data_get($scene->image_generation_settings_json, 'animation_with_sound', false);
+        // A spoken line on a model that speaks it (NativeSpeech): the clip says the line itself, so it is made with sound.
+        $native = \App\Services\Generation\Video\NativeSpeech::speaks($scene, $this->tier);
+        if ($native) $withSound = true;
         $cost = \App\Services\CreditService::animationCost($this->tier, $quality, $this->durationSeconds, $withSound);
         // A resume keeps what the first attempt charged and stamped: that is what a refund returns.
         $this->stampAnimationState($scene, $this->resumePredictionId ? [
@@ -228,7 +231,17 @@ class AnimateSceneJob implements ShouldQueue
                 ];
                 $motion = $this->checkedPrompt($scene, $sourceAsset, $endAsset);
                 // The voiceover the person speaks (Beta): through Replicate's file store, an audio link it can always read.
-                if ($speakAudio) $options['reference_audio_url'] = \App\Services\Generation\ReplicateFiles::copy($speakAudio, 'scene voiceover');
+                // HappyWan is reached through OpenRouter, which cannot read Replicate's file store: it gets the stored file's link.
+                if ($speakAudio) $options['reference_audio_url'] = \App\Services\Generation\Video\NativeSpeech::applies($this->tier)
+                    ? $this->audioUrlFor($speakAudio) : \App\Services\Generation\ReplicateFiles::copy($speakAudio, 'scene voiceover');
+                // The character says the line in the clip (NativeSpeech). In our voice by default: the line is voiced
+                // first, if it is not yet, and sent as the clip's audio reference. Without it, the model picks a voice.
+                if ($native) {
+                    $ourVoice = ! $speakAudio && \App\Services\Generation\Video\NativeSpeech::voice($scene) === 'ours' ? $this->ourVoiceFor($scene) : null;
+                    if ($ourVoice) $options['reference_audio_url'] = $this->audioUrlFor($ourVoice);
+                    $motion = \App\Services\Generation\Video\NativeSpeech::prompt($scene, $motion, $ourVoice !== null || $speakAudio !== null);
+                    $this->stampAnimationState($scene, ['spoken_by_clip' => $ourVoice ? 'ours' : 'model']);
+                }
                 // A character's Seedance 2.5 clip goes as pencil drawings, which Seedance renders as real people instead of
                 // declining the photoreal still (SeedanceSketch, owner 2026-12-15). Without a drawing it goes the usual way.
                 $sketch = $sourceAsset && ! $endAsset && \App\Services\Generation\Video\SeedanceSketch::applies($scene, $this->tier, $mode)
@@ -289,7 +302,7 @@ class AnimateSceneJob implements ShouldQueue
                 'thumbnail_url'      => $sourceAsset?->storage_url, // reuse source still as thumb (none for a clip from words)
                 'duration_seconds'   => $result['duration_seconds'],
                 'mime_type'          => 'video/mp4',
-                'tags'               => array_values(array_filter(['ai_animated', $result['provider_key'], $this->tier, $withSound ? 'with_sound' : null])),
+                'tags'               => array_values(array_filter(['ai_animated', $result['provider_key'], $this->tier, $withSound ? 'with_sound' : null, $native ? 'speaks_line' : null])),
                 'source'             => 'ai_generated',
                 'usage_count'        => 1,
                 'status'             => 'active',
@@ -320,6 +333,8 @@ class AnimateSceneJob implements ShouldQueue
             // play only the clip (owner, 2026-12-19: the line went missing from the export).
             $narrated = ! empty($voice['audio_asset_id']) || trim((string) $scene->script_text) !== '';
             if (! empty($speakAudio)) $voice['clip_sound'] = 'off';
+            // The clip says the line: its sound is the scene's sound, and our voice track stays silent under it.
+            elseif ($native) $voice['clip_sound'] = 'only';
             elseif ($withSound) $voice['clip_sound'] = $narrated ? 'under' : 'only';
             if ((! $narrated || ($voice['clip_sound'] ?? 'off') === 'only') && \Illuminate\Support\Facades\Schema::hasColumn('scenes', 'duration_seconds')) {
                 $fill['duration_seconds'] = (float) $result['duration_seconds'];
@@ -355,7 +370,8 @@ class AnimateSceneJob implements ShouldQueue
 
             $this->shareClipWith($asset, $scene);
 
-            // A spoken line: the character's mouth is synced to the scene's voice once both exist (LipSyncSceneJob).
+            // A spoken line: the character's mouth is synced to the scene's voice once both exist (LipSyncSceneJob). A clip
+            // that says its line itself is left as made (LipSyncSceneJob::pending skips it).
             rescue(fn () => LipSyncSceneJob::maybeDispatch($scene), report: false);
 
             // A clip collected after the wait ran out lands while the user may be elsewhere: tell them.
@@ -545,6 +561,37 @@ class AnimateSceneJob implements ShouldQueue
         return app(\App\Services\Generation\ClipPrecheck::class)->check($prompt, $images, 'editor', [
             'workspace_id' => (int) ($scene->project?->workspace_id ?? 0) ?: null, 'seconds' => $this->durationSeconds, 'ref' => 'scene:'.$scene->getKey(),
         ])['prompt'];
+    }
+
+    /**
+     * The scene's voice, made now if it is not yet (stills chain their clips before the voices are made). Null when it
+     * cannot be made: the clip then goes ahead with the model's own voice rather than failing.
+     */
+    private function ourVoiceFor(Scene $scene): ?Asset
+    {
+        $current = fn (): int => data_get($scene->voice_settings_json, 'is_outdated') ? 0 : (int) data_get($scene->voice_settings_json, 'audio_asset_id');
+        if (! $current() || ! Asset::query()->whereKey($current())->exists()) {
+            rescue(fn () => GenerateTTSJob::dispatchSync($this->projectId, [$scene->getKey()], false));
+            $scene->refresh();
+        }
+        $asset = $current() ? Asset::query()->find($current()) : null;
+
+        return $asset && $asset->storage_url ? $asset : null;
+    }
+
+    /** An audio file's link a provider can read: the stored file itself (its extension intact), else a signed link. */
+    private function audioUrlFor(Asset $asset): string
+    {
+        $storage = app(StorageService::class);
+        $raw = (string) $asset->storage_url;
+        if ($storage->extractPath($raw) === null) return $raw;
+        try {
+            $url = $storage->url($raw);
+            if (filter_var($url, FILTER_VALIDATE_URL)) return $url;
+        } catch (\Throwable) {
+        }
+
+        return URL::temporarySignedRoute('media.assets.content', now()->addHours(2), ['assetId' => $asset->getKey()]);
     }
 
     private function publicUrlFor(Asset $asset): string

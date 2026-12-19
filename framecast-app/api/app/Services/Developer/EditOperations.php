@@ -112,7 +112,7 @@ class EditOperations
                 }
 
                 return CreditService::animationCost($c['tier'], CreditService::videoQuality($c['tier'], $c['quality'] ?? null), $seconds)
-                    + self::spokenResync($scene, (float) $seconds);
+                    + self::spokenResync($scene, (float) $seconds, (string) $c['tier']);
             })(),
             'regenerate_music' => CreditService::AI_MUSIC,
             // Making a line spoken lip-syncs the clip the scene already has.
@@ -124,13 +124,16 @@ class EditOperations
 
     /**
      * A spoken scene's new voice or new clip is lip-synced again (LipSyncSceneJob), so its price includes that sync: for
-     * the new clip's length, else the scene's. Nothing for narration, or before the scene has both a clip and a voice.
+     * the new clip's length, else the scene's. Nothing for narration, or before the scene has both a clip and a voice, or
+     * for a clip from a model that says the line itself (NativeSpeech: never lip-synced).
      */
-    private static function spokenResync(?Scene $scene, ?float $clipSeconds): int
+    private static function spokenResync(?Scene $scene, ?float $clipSeconds, ?string $tier = null): int
     {
         if (! $scene || data_get($scene->voice_settings_json, 'delivery') !== 'spoken') return 0;
+        if ($tier !== null && \App\Services\Generation\Video\NativeSpeech::applies($tier)) return 0;
         if (! data_get($scene->voice_settings_json, 'audio_asset_id') && $clipSeconds === null) return 0;
         $visual = $scene->visual_asset_id ? Asset::query()->find($scene->visual_asset_id) : null;
+        if ($tier === null && \App\Services\Generation\Video\NativeSpeech::madeSpeaking($visual)) return 0;
         if ($clipSeconds === null && (! $visual || $visual->asset_type !== 'video')) return 0;
 
         $audioId = (int) data_get($scene->voice_settings_json, 'audio_asset_id');

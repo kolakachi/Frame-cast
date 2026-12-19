@@ -227,6 +227,8 @@ class SceneController extends Controller
             'voice_settings_json.volume' => ['sometimes', 'numeric', 'min:0', 'max:200'],
             // spoken: the character on screen says the line, lip-synced (LipSyncSceneJob); narration: a voiceover.
             'voice_settings_json.delivery' => ['sometimes', 'string', 'in:narration,spoken'],
+            // A HappyWan spoken line's voice (NativeSpeech): ours (the scene's voice as the clip's audio reference) or the model's.
+            'voice_settings_json.spoken_voice' => ['sometimes', 'string', 'in:ours,model'],
             'caption_settings_json' => ['sometimes', 'nullable', 'array'],
             'caption_settings_json.enabled' => ['sometimes', 'boolean'],
             'caption_settings_json.style_key' => ['sometimes', 'string', 'in:impact,editorial,hacker'],
@@ -359,6 +361,11 @@ class SceneController extends Controller
             && ($source = Asset::query()->find((int) ($image['lipsync_source_asset_id'] ?? 0)))) {
             $validated['visual_asset_id'] = $source->getKey();
             $validated['voice_settings_json']['clip_sound'] = in_array('with_sound', (array) $source->tags, true) ? 'under' : 'off';
+        }
+        // A clip that says its line itself, turned into narration: the clip's speech is silenced so the voiceover plays alone.
+        if (data_get($validated, 'voice_settings_json.delivery') === 'narration' && ! array_key_exists('visual_asset_id', $validated)
+            && in_array('speaks_line', (array) Asset::query()->find((int) $scene->visual_asset_id)?->tags, true)) {
+            $validated['voice_settings_json']['clip_sound'] = 'off';
         }
 
         $scene->fill($validated);
