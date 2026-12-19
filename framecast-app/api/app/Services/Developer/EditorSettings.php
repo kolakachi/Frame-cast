@@ -78,12 +78,14 @@ class EditorSettings
             $type = str_ends_with($name, '_id') ? 'integer|null' : (str_ends_with($name, '_json') ? 'object|null' : 'string|null');
             if ($name === 'duration_seconds') $type = 'number|null';
             if ($name === 'locked_fields_json') $type = 'array<string>|null';
+            if ($name === 'character_ids') $type = 'array<integer>|null';
             $fields[$name] = ['type' => $type, 'omitted' => 'preserve', 'null' => 'clear/reset; JSON exceptions described in groups'];
         }
         $fields['duration_seconds'] += ['minimum' => 0, 'maximum' => 600, 'unit' => 'seconds', 'note' => 'Narration audio owns duration when present; regenerate it instead.'];
         $fields['visual_style']['values_from'] = 'enums.visual_styles';
         $fields['voice_profile_id']['note'] = 'Use an owned profile from list_voices; synthesis consumes voice_settings_json.voice_id, so set that explicitly.';
         $fields['image_generation_settings_json']['read_only'] = true;
+        $fields['character_ids'] += ['max_items' => 3, 'note' => 'Everyone in a two- or three-person shot; each sheet goes to the still so nobody swaps faces or clothes. The first leads (sets character_id).'];
         return $fields;
     }
 

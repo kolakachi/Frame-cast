@@ -1827,6 +1827,7 @@ class ProjectController extends Controller
             'visual_type' => $scene->visual_type,
             'visual_asset_id' => $scene->visual_asset_id,
             'character_id' => $scene->character_id,
+            'character_ids' => $scene->character_ids,
             'visual_prompt' => $scene->visual_prompt,
             'visual_style' => $scene->visual_style,
             'image_generation_settings' => $this->normalizeImageGenerationSettings($scene),

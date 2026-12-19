@@ -156,7 +156,9 @@ class BreakdownScenesJob implements ShouldQueue
                     // characters thread through here without per-scene assignment.
                     'character_id' => $scene['character_id'] ?? $project->default_character_id,
                     'status' => 'draft',
-                ] + (isset($scene['visual_prompt']) ? ['visual_prompt' => $scene['visual_prompt']] : []));
+                ] + (isset($scene['visual_prompt']) ? ['visual_prompt' => $scene['visual_prompt']] : [])
+                  // A shot list's two- and three-person shots keep their whole cast (PlannedScenes).
+                  + (! empty($scene['character_ids']) ? ['character_ids' => $scene['character_ids']] : []));
             }
         });
 

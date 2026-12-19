@@ -51,6 +51,9 @@ class SceneController extends Controller
             // Assets tab to skip the "create then assign" two-step).
             'visual_asset_id' => ['sometimes', 'nullable', 'integer'],
             'character_id' => ['sometimes', 'nullable', 'integer'],
+            // Everyone in a shot (up to 3); each one's sheet goes to the still.
+            'character_ids' => ['sometimes', 'nullable', 'array', 'max:3'],
+            'character_ids.*' => ['integer', 'distinct'],
         ]);
 
         // Sanity-check ownership of any asset id passed.
@@ -72,6 +75,9 @@ class SceneController extends Controller
             if (! $characterOk) {
                 return $this->error('invalid_character', 'Selected character is not in this workspace.', 422);
             }
+        }
+        if (($castError = $this->foreignCastMember($validated, (int) $user->workspace_id)) !== null) {
+            return $this->error('invalid_character', "Character {$castError} is not in this workspace.", 422);
         }
 
         $project = Project::query()
@@ -148,7 +154,9 @@ class SceneController extends Controller
                 // Explicit per-scene character override beats project default.
                 // Empty request value → inherit project.default_character_id.
                 'character_id' => $validated['character_id']
+                    ?? (! empty($validated['character_ids']) ? (int) $validated['character_ids'][0] : null)
                     ?? $project->default_character_id,
+                'character_ids' => count($validated['character_ids'] ?? []) > 1 ? array_map('intval', $validated['character_ids']) : null,
                 'transition_rule' => null,
                 'status' => 'draft',
                 'locked_fields_json' => [],
@@ -197,6 +205,8 @@ class SceneController extends Controller
             'visual_type' => ['sometimes', 'nullable', 'string', 'max:64'],
             'visual_asset_id' => ['sometimes', 'nullable', 'integer'],
             'character_id' => ['sometimes', 'nullable', 'integer'],
+            'character_ids' => ['sometimes', 'nullable', 'array', 'max:3'],
+            'character_ids.*' => ['integer', 'distinct'],
             'sound_asset_id' => ['sometimes', 'nullable', 'integer'],
             'sound_settings_json' => ['sometimes', 'nullable', 'array'],
             'visual_prompt' => ['sometimes', 'nullable', 'string'],
@@ -273,6 +283,18 @@ class SceneController extends Controller
 
             if (! $characterExists) {
                 return $this->error('invalid_character', 'Character not found in this workspace.', 422);
+            }
+        }
+
+        if (($castError = $this->foreignCastMember($validated, (int) $user->workspace_id)) !== null) {
+            return $this->error('invalid_character', "Character {$castError} not found in this workspace.", 422);
+        }
+        if (array_key_exists('character_ids', $validated)) {
+            $cast = array_values(array_unique(array_map('intval', $validated['character_ids'] ?? [])));
+            // One person is a plain character; the first of a cast leads the shot.
+            $validated['character_ids'] = count($cast) > 1 ? $cast : null;
+            if ($cast !== [] && ! array_key_exists('character_id', $validated)) {
+                $validated['character_id'] = $cast[0];
             }
         }
 
@@ -2081,6 +2103,7 @@ class SceneController extends Controller
             'visual_type' => $scene->visual_type,
             'visual_asset_id' => $scene->visual_asset_id,
             'character_id' => $scene->character_id,
+            'character_ids' => $scene->character_ids,
             'visual_prompt' => $scene->visual_prompt,
             'visual_style' => $scene->visual_style,
             'custom_visual_style' => $scene->custom_visual_style,
@@ -2344,5 +2367,18 @@ class SceneController extends Controller
                     'scene_order' => $index + 1,
                 ]);
         }
+    }
+
+    /** The first id in character_ids that is not an active character of this workspace, or null. */
+    private function foreignCastMember(array $validated, int $workspaceId): ?int
+    {
+        $ids = array_values(array_unique(array_map('intval', $validated['character_ids'] ?? [])));
+        if ($ids === []) {
+            return null;
+        }
+        $found = Character::query()->whereIn('id', $ids)->where('workspace_id', $workspaceId)->where('status', 'active')->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $missing = array_values(array_diff($ids, $found));
+
+        return $missing[0] ?? null;
     }
 }

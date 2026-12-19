@@ -27,7 +27,7 @@ use Illuminate\Validation\ValidationException;
 class EditOperations
 {
     public const SCENE_SETTINGS = [
-        'label', 'script_text', 'duration_seconds', 'scene_type', 'visual_type', 'visual_asset_id', 'character_id',
+        'label', 'script_text', 'duration_seconds', 'scene_type', 'visual_type', 'visual_asset_id', 'character_id', 'character_ids',
         'sound_asset_id', 'sound_settings_json', 'visual_prompt', 'transition_rule', 'voice_profile_id', 'voice_settings_json',
         'caption_settings_json', 'visual_style', 'custom_visual_style', 'motion_settings_json', 'image_generation_settings_json', 'locked_fields_json',
     ];
@@ -44,7 +44,7 @@ class EditOperations
         return [
             'update_scene' => ['scene' => true, 'family' => 'script_and_structure', 'spends' => false, 'description' => 'Change any scene setting: script, label, duration, visual type/asset/prompt/style, character, voice profile and settings, captions, sound, motion, transition.', 'inputs' => ['scene_id' => 'int', 'settings' => 'object of scene settings']],
             'reorder_scenes' => ['scene' => false, 'family' => 'script_and_structure', 'spends' => false, 'description' => 'Set the scene order.', 'inputs' => ['scene_ids' => 'int[] in the new order']],
-            'add_scene' => ['scene' => false, 'family' => 'script_and_structure', 'spends' => false, 'description' => 'Insert a scene (after a scene, or at the end).', 'inputs' => ['after_scene_id' => 'int?', 'script_text' => 'string?', 'label' => 'string?', 'visual_type' => 'string?', 'visual_prompt' => 'string?', 'visual_style' => 'string?', 'duration_seconds' => 'int?', 'character_id' => 'int?', 'visual_asset_id' => 'int?']],
+            'add_scene' => ['scene' => false, 'family' => 'script_and_structure', 'spends' => false, 'description' => 'Insert a scene (after a scene, or at the end).', 'inputs' => ['after_scene_id' => 'int?', 'script_text' => 'string?', 'label' => 'string?', 'visual_type' => 'string?', 'visual_prompt' => 'string?', 'visual_style' => 'string?', 'duration_seconds' => 'int?', 'character_id' => 'int?', 'character_ids' => 'int[]? up to 3: everyone in the shot, each keeps their own sheet', 'visual_asset_id' => 'int?']],
             'duplicate_scene' => ['scene' => true, 'family' => 'script_and_structure', 'spends' => false, 'description' => 'Duplicate a scene after itself.', 'inputs' => ['scene_id' => 'int']],
             'rewrite_scene' => ['scene' => true, 'family' => 'script_and_structure', 'spends' => false, 'description' => 'DIRECT APPLY: generate and replace the script when the proposal is approved; no candidate preview. To review first, supply your reviewed text using update_scene.', 'inputs' => ['scene_id' => 'int', 'mode' => implode('|', self::REWRITE_MODES)]],
             'use_animation_history' => ['scene' => true, 'family' => 'visuals', 'spends' => false, 'description' => 'Restore an owned clip from this scene animation history without generation.', 'inputs' => ['scene_id' => 'int', 'asset_id' => 'int from animation_history']],
@@ -73,7 +73,7 @@ class EditOperations
         return match ($op) {
             'update_scene' => ['scene_id' => $sid, 'settings' => ['required', 'array', 'min:1']],
             'reorder_scenes' => ['scene_ids' => ['required', 'array', 'min:1'], 'scene_ids.*' => ['integer', 'distinct']],
-            'add_scene' => ['after_scene_id' => ['nullable', 'integer'], 'script_text' => ['nullable', 'string', 'max:5000'], 'label' => ['nullable', 'string', 'max:120'], 'visual_type' => ['nullable', 'string', 'max:64'], 'visual_prompt' => ['nullable', 'string', 'max:2000'], 'visual_style' => ['nullable', 'string', 'max:64'], 'duration_seconds' => ['nullable', 'integer', 'min:1', 'max:120'], 'character_id' => ['nullable', 'integer'], 'visual_asset_id' => ['nullable', 'integer'], 'scene_type' => ['nullable', 'string', 'max:32']],
+            'add_scene' => ['after_scene_id' => ['nullable', 'integer'], 'script_text' => ['nullable', 'string', 'max:5000'], 'label' => ['nullable', 'string', 'max:120'], 'visual_type' => ['nullable', 'string', 'max:64'], 'visual_prompt' => ['nullable', 'string', 'max:2000'], 'visual_style' => ['nullable', 'string', 'max:64'], 'duration_seconds' => ['nullable', 'integer', 'min:1', 'max:120'], 'character_id' => ['nullable', 'integer'], 'character_ids' => ['nullable', 'array', 'max:3'], 'character_ids.*' => ['integer', 'distinct'], 'visual_asset_id' => ['nullable', 'integer'], 'scene_type' => ['nullable', 'string', 'max:32']],
             'duplicate_scene', 'regenerate_voice', 'cancel_animation', 'revert_animation' => ['scene_id' => $sid],
             'use_narration' => ['scene_id' => $sid, 'asset_id' => ['required', 'integer'], 'mode' => ['required', 'in:audio_only,audio_and_script']],
             'use_animation_history' => ['scene_id' => $sid, 'asset_id' => ['required', 'integer']],

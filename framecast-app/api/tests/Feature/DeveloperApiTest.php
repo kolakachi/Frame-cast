@@ -109,12 +109,13 @@ class DeveloperApiTest extends TestCase
             ['workspace_id' => null, 'provider' => 'google', 'name' => 'Puck', 'language' => 'en', 'provider_voice_key' => 'Puck', 'status' => 'active', 'is_cloned' => false, 'created_at' => now(), 'updated_at' => now()],
         ]);
         $ada = \App\Models\Character::query()->create(['workspace_id' => $ws->id, 'name' => 'Ada', 'status' => 'active']);
+        $bo = \App\Models\Character::query()->create(['workspace_id' => $ws->id, 'name' => 'Bo', 'status' => 'active']);
         $other = $this->tenant()[0];
         $theirs = \App\Models\Character::query()->create(['workspace_id' => $other->id, 'name' => 'Theirs', 'status' => 'active']);
         $shots = [
             ['visual' => 'Wide: a Lagos kitchen at night, Ada alone at the counter, a phone lights up.', 'duration_seconds' => 4, 'motion' => 'slow push in'],
             ['line' => 'Who gave you this number?', 'visual' => 'MCU, Ada lifts the phone, eyes narrowing.', 'character_id' => $ada->id, 'voice_id' => 'Kore', 'duration_seconds' => 5],
-            ['line' => 'Check the photo I just sent.', 'visual' => 'CU of the phone screen, a photo loading.', 'voice_id' => 'Puck', 'label' => 'The photo'],
+            ['line' => 'Check the photo I just sent.', 'visual' => 'Two-shot: Bo shows Ada the phone screen, a photo loading.', 'character_ids' => [$bo->id, $ada->id], 'voice_id' => 'Puck', 'label' => 'The photo'],
         ];
         $body = ['scenes' => $shots, 'visual_mode' => 'ai_video', 'animate_tier' => 'happywan', 'animate_quality' => '480p'];
 
@@ -149,6 +150,9 @@ class DeveloperApiTest extends TestCase
         $this->assertSame('Wide: a Lagos kitchen at night, Ada alone at the counter, a phone lights up.', $scenes[0]->visual_prompt);
         $this->assertSame(['planned_duration' => 4, 'planned_motion' => 'slow push in'], $scenes[0]->image_generation_settings_json);
         $this->assertSame((int) $ada->id, (int) $scenes[1]->character_id);
+        $this->assertNull($scenes[1]->character_ids, 'one person is a plain character');
+        $this->assertSame((int) $bo->id, (int) $scenes[2]->character_id, 'the first of a two-shot leads');
+        $this->assertSame([(int) $bo->id, (int) $ada->id], $scenes[2]->character_ids, 'everyone in the two-shot is kept');
         $this->assertSame('Puck', $scenes[2]->voice_settings_json['voice_id'], "each character's own voice");
         $this->assertSame('Kore', $scenes[0]->voice_settings_json['voice_id'], 'the default where none is given');
         $this->assertSame('The photo', $scenes[2]->label);
@@ -166,6 +170,8 @@ class DeveloperApiTest extends TestCase
         // Refused without spending: another workspace's character, an unknown voice, a resolution the model lacks, no line at all.
         $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [['line' => 'Hi there.', 'visual' => 'A wave.', 'character_id' => $theirs->id]]] + $body)
             ->assertStatus(422)->assertJsonPath('error.code', 'invalid_character');
+        $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [['line' => 'Hi there.', 'visual' => 'A wave.', 'character_ids' => [$ada->id, $theirs->id]]]] + $body)
+            ->assertStatus(422)->assertJsonPath('error.code', 'invalid_character')->assertJsonPath('error.context.character_id', $theirs->id);
         $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [['line' => 'Hi there.', 'visual' => 'A wave.', 'voice_id' => 'nope']]] + $body)
             ->assertStatus(422)->assertJsonPath('error.code', 'invalid_voice');
         $this->withToken($key)->postJson('/api/developer/v1/quotes', ['animate_quality' => '4k'] + $body)
@@ -927,6 +933,61 @@ class DeveloperApiTest extends TestCase
         $rev3 = $get('/project')->assertJsonPath('data.whole_video', true)->json('data.revision');
         $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals", ['revision' => $rev3, 'changes' => [['op' => 'update_scene', 'scene_id' => $s1, 'settings' => ['label' => 'x']]]])->assertStatus(422)->assertJsonPath('error.code', 'whole_video_edit_unsupported');
         $this->assertFalse(collect($get('/project/schema')->json('data.operations'))->keyBy('name')['update_scene']['available']);
+    }
+
+    /** Two people in one shot each keep their own sheet: set through the editor, and both sheets go to the still. */
+    public function test_a_two_person_shot_keeps_both_characters_and_sends_both_sheets(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant();
+        [$id, [$s1]] = $this->editableVideo($key, $ws->id);
+        $sheet = fn (string $n) => DB::table('assets')->insertGetId(['workspace_id' => $ws->id, 'asset_type' => 'image', 'title' => $n, 'storage_url' => "https://cdn.test/{$n}.png", 'mime_type' => 'image/png', 'created_at' => now(), 'updated_at' => now()]);
+        $edmond = \App\Models\Character::query()->create(['workspace_id' => $ws->id, 'name' => 'Edmond', 'description' => 'navy sailor coat', 'status' => 'active', 'reference_asset_id' => $sheet('edmond')]);
+        $morrel = \App\Models\Character::query()->create(['workspace_id' => $ws->id, 'name' => 'Morrel', 'description' => 'grey frock coat', 'status' => 'active', 'reference_asset_id' => $sheet('morrel')]);
+        $theirs = \App\Models\Character::query()->create(['workspace_id' => $this->tenant()[0]->id, 'name' => 'Theirs', 'status' => 'active']);
+        $propose = fn (array $settings) => $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals", ['revision' => $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/project")->json('data.revision'), 'changes' => [['op' => 'update_scene', 'scene_id' => $s1, 'settings' => $settings]]]);
+
+        $this->assertSame('array<integer>|null', $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/project/schema")->json('data.settings_schema.scene_fields.character_ids.type'));
+        $pid = $propose(['character_ids' => [$edmond->id, $morrel->id]])->assertStatus(201)->json('data.proposal_id');
+        $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals/{$pid}/apply")->assertOk()->assertJsonPath('data.failed', 0);
+        $scene = Scene::query()->findOrFail($s1);
+        $this->assertSame([(int) $edmond->id, (int) $morrel->id], $scene->character_ids);
+        $this->assertSame((int) $edmond->id, (int) $scene->character_id, 'the first leads');
+        $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/project")->assertJsonPath('data.scenes.0.character_ids', [$edmond->id, $morrel->id]);
+
+        // Another workspace's character is refused and nothing changes.
+        $pid = $propose(['character_ids' => [$edmond->id, $theirs->id]])->assertStatus(201)->json('data.proposal_id');
+        $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals/{$pid}/apply")->assertOk()->assertJsonPath('data.failed', 1);
+        $this->assertSame([(int) $edmond->id, (int) $morrel->id], Scene::query()->findOrFail($s1)->character_ids);
+
+        // The still is made from both sheets, in order, with whose is whose and each costume held.
+        $sent = null;
+        $characters = \Mockery::mock(\App\Services\Generation\Image\CharacterImageAdapter::class);
+        $characters->shouldReceive('generate')->once()->andReturnUsing(function ($prompt, $style, $ratio, $options) use (&$sent) {
+            $sent = compact('prompt', 'options');
+            throw new \RuntimeException('captured');
+        });
+        $this->app->instance(\App\Services\Generation\Image\CharacterImageAdapter::class, $characters);
+        $fallback = \Mockery::mock(\App\Services\Generation\Image\ImageGenerationAdapter::class);
+        $fallback->shouldReceive('generate')->once()->andThrow(new \RuntimeException('stop'));
+        $factory = \Mockery::mock(\App\Services\Generation\Image\ImageAdapterFactory::class);
+        $factory->shouldReceive('openaiModelOverride')->andReturn(null);
+        $factory->shouldReceive('resolve')->andReturn($fallback);
+        $this->app->instance(\App\Services\Generation\Image\ImageAdapterFactory::class, $factory);
+        Project::withoutEvents(fn () => Project::query()->whereKey($id)->update(['aspect_ratio' => '16:9']));
+        try {
+            (new \ReflectionMethod(\App\Jobs\GenerateProjectAIImagesJob::class, 'generateSceneImage'))
+                ->invoke(new \App\Jobs\GenerateProjectAIImagesJob($id), $fallback, Project::query()->findOrFail($id), Scene::query()->findOrFail($s1));
+            $this->fail('the test adapters stop the run');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('stop', $e->getMessage());
+        }
+        $this->assertSame(['https://cdn.test/edmond.png', 'https://cdn.test/morrel.png'], $sent['options']['reference_image_urls']);
+        $this->assertArrayNotHasKey('reference_image_url', $sent['options']);
+        $this->assertStringContainsString('image 1 is Edmond, image 2 is Morrel', $sent['prompt']);
+        $this->assertStringContainsString("never give one person another's face or costume", $sent['prompt']);
+        $this->assertStringContainsString('Morrel: grey frock coat', $sent['prompt']);
+        $this->assertStringContainsString('Widescreen 16:9', $sent['prompt'], 'the frame follows the video');
     }
 
     public function test_editor_export_uses_the_dashboard_export_path(): void

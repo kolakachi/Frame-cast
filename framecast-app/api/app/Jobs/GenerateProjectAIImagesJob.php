@@ -241,11 +241,13 @@ class GenerateProjectAIImagesJob implements ShouldQueue
         // Character path: route to CharacterImageAdapter (gpt-image-2 /edits) when the
         // scene has a character with a reference image; otherwise the injected default adapter.
         $scene->loadMissing('character.referenceAsset');
-        $useCharacterRef = $scene->character_id
-            && $scene->character?->reference_asset_id
-            && $scene->character?->referenceAsset;
+        $cast = $this->castWithSheets($scene);
+        $useCharacterRef = $cast->isNotEmpty();
 
-        $prompt = $this->buildPrompt($project, $scene, $style, ! $useCharacterRef);
+        // Two or three people in one shot: each brings their own sheet, and the prompt says whose is whose and holds
+        // every face, hair and costume to its sheet (owner, 2026-12-19: one sheet put Danglars' face on Morrel).
+        $castClause = $cast->count() > 1 ? $this->castClause($cast) : '';
+        $prompt = $this->buildPrompt($project, $scene, $style, ! $useCharacterRef).$castClause;
 
         $options = [
             'usage_context' => [
@@ -264,11 +266,12 @@ class GenerateProjectAIImagesJob implements ShouldQueue
 
         $result = null;
         if ($useCharacterRef) {
-            $referenceUrl = $this->signedReferenceUrl($scene->character->referenceAsset);
-            if ($referenceUrl) {
-                $options['reference_image_url'] = $referenceUrl;
+            $referenceUrls = $cast->map(fn ($c) => $this->signedReferenceUrl($c->referenceAsset))->filter()->values()->all();
+            if ($referenceUrls) {
+                if (count($referenceUrls) > 1) $options['reference_image_urls'] = $referenceUrls;
+                else $options['reference_image_url'] = $referenceUrls[0];
                 // Mirror GenerateAIImageJob: identity_strength → gpt-image-2 quality knob.
-                $strength = $scene->character->identity_strength ?? 'balanced';
+                $strength = $cast->first()->identity_strength ?? 'balanced';
                 $options['quality'] = match ($strength) {
                     'subtle' => 'medium',
                     'locked' => 'high',
@@ -283,8 +286,8 @@ class GenerateProjectAIImagesJob implements ShouldQueue
                         'error'    => $e->getMessage(),
                     ]);
                     // Re-build the prompt with the character description embedded for the fallback.
-                    $prompt = $this->buildPrompt($project, $scene, $style, true);
-                    unset($options['reference_image_url']);
+                    $prompt = $this->buildPrompt($project, $scene, $style, true).$castClause;
+                    unset($options['reference_image_url'], $options['reference_image_urls']);
                 }
             }
         }
@@ -368,6 +371,33 @@ class GenerateProjectAIImagesJob implements ShouldQueue
                 ],
             ],
         );
+    }
+
+    /**
+     * Everyone in the shot who has a reference sheet, main character first, at most 3: the scene's character_id, then
+     * the rest of its character_ids. A scene with no cast, or none with a sheet, gets an empty list.
+     *
+     * @return \Illuminate\Support\Collection<int, \App\Models\Character>
+     */
+    private function castWithSheets(Scene $scene): \Illuminate\Support\Collection
+    {
+        $ids = array_values(array_unique(array_map('intval', array_filter(array_merge(
+            [$scene->character_id], is_array($scene->character_ids) ? $scene->character_ids : [])))));
+        if (! $ids) return collect();
+        $found = \App\Models\Character::query()->with('referenceAsset')->whereIn('id', $ids)->get()->keyBy('id');
+
+        return collect($ids)->map(fn ($id) => $found->get($id))
+            ->filter(fn ($c) => $c && $c->reference_asset_id && $c->referenceAsset)->take(3)->values();
+    }
+
+    /** Whose sheet is whose, in the order sent, and each person's look held to it, costume included. */
+    private function castClause(\Illuminate\Support\Collection $cast): string
+    {
+        $order = $cast->values()->map(fn ($c, $i) => 'image '.($i + 1).' is '.trim((string) $c->name))->implode(', ');
+        $looks = $cast->map(fn ($c) => trim((string) $c->name).(trim((string) $c->description) !== '' ? ': '.trim((string) $c->description) : ''))->implode('; ');
+
+        return " The reference images are character sheets: {$order}. Every person in this shot keeps exactly their own"
+            ." face, hair and clothing from their sheet; never give one person another's face or costume. {$looks}.";
     }
 
     /**
@@ -476,12 +506,18 @@ class GenerateProjectAIImagesJob implements ShouldQueue
 
         // An art-directed concept (or an editor-established prompt) wins over
         // mechanical assembly — it was written to be distinct.
+        // The frame the video is made in: a 16:9 film was told "vertical-video friendly" on every still.
+        $frame = match ((string) ($project->aspect_ratio ?? '9:16')) {
+            '16:9' => 'Widescreen 16:9 composition',
+            '1:1' => 'Square composition',
+            default => 'Vertical-video friendly',
+        };
         $established = trim((string) $scene->visual_prompt);
         if ($established !== '') {
-            return trim("{$characterChunk}{$established}{$styleClause} Vertical-video friendly, no text overlays.");
+            return trim("{$characterChunk}{$established}{$styleClause} {$frame}, no text overlays.");
         }
 
-        return trim("{$characterChunk}A distinct {$style} scene depicting: {$sceneText} ({$label}, {$tone} tone).{$styleClause} Context: {$context}. Vertical-video friendly, visually specific, different composition from other scenes in this video, no text overlays.");
+        return trim("{$characterChunk}A distinct {$style} scene depicting: {$sceneText} ({$label}, {$tone} tone).{$styleClause} Context: {$context}. {$frame}, visually specific, different composition from other scenes in this video, no text overlays.");
     }
 
     private function storeImage(string|null $url, Project $project, string|null $b64 = null): string

@@ -345,6 +345,7 @@ function buildServer(token, profile = 'full') {
           line: z.string().max(1000).optional().describe('What is said in this shot, word for word (dialogue or narration). Leave out for a silent shot.'),
           visual: z.string().min(3).max(2000).describe('The shot: who is in frame, the action, the setting, the camera (size, angle, lens, movement) and the light. This becomes the scene\'s picture prompt.'),
           character_id: z.number().int().optional().describe('From list_characters: the character in this shot, kept the same across shots.'),
+          character_ids: z.array(z.number().int()).max(3).optional().describe('From list_characters: everyone in a two- or three-person shot. Each keeps their own face and clothes; the first leads. Use instead of character_id when more than one person is on screen.'),
           voice_id: z.string().max(255).optional().describe('From list_voices: who says the line. Give each character their own voice.'),
           duration_seconds: z.number().int().min(2).max(30).optional().describe('The clip length. Default: long enough to say the line.'),
           motion: z.string().max(1000).optional().describe('ai_video only: how the shot moves (camera move and action).'),

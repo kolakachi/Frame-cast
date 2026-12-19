@@ -38,6 +38,8 @@ class QuoteController extends DeveloperController
             'scenes.*.line' => ['nullable', 'string', 'max:1000'],
             'scenes.*.visual' => ['required_with:scenes', 'string', 'min:3', 'max:2000'],
             'scenes.*.character_id' => ['nullable', 'integer'],
+            'scenes.*.character_ids' => ['nullable', 'array', 'max:3'],
+            'scenes.*.character_ids.*' => ['integer', 'distinct'],
             'scenes.*.voice_id' => ['nullable', 'string', 'max:255'],
             'scenes.*.duration_seconds' => ['nullable', 'integer', 'min:2', 'max:30'],
             'scenes.*.motion' => ['nullable', 'string', 'max:1000'],
@@ -94,11 +96,18 @@ class QuoteController extends DeveloperController
                     'duration_seconds' => isset($row['duration_seconds']) ? (int) $row['duration_seconds'] : null,
                     'motion' => trim((string) ($row['motion'] ?? '')) ?: null,
                 ], static fn ($v) => $v !== null);
-                if (! empty($row['character_id'])) {
-                    $character = \App\Models\Character::query()->whereKey($row['character_id'])->where('workspace_id', $workspaceId)->where('status', 'active')->first();
-                    if (! $character) return $this->fail('invalid_character', 'No such character in this workspace.', 422, ['scene' => $i + 1, 'character_id' => $row['character_id']]);
-                    $scene['character_id'] = $character->getKey();
-                    $scene['character_has_photo'] = (bool) $character->reference_asset_id;
+                // Everyone in the shot (up to 3), each brought by their own reference sheet; the first is the shot's
+                // main character. character_id alone is a cast of one (owner, 2026-12-19: two-shots kept one face).
+                $cast = array_values(array_unique(array_map('intval', array_filter(array_merge(
+                    ! empty($row['character_id']) ? [$row['character_id']] : [], (array) ($row['character_ids'] ?? []))))));
+                if (count($cast) > 3) return $this->fail('invalid_character', 'A shot holds at most 3 characters.', 422, ['scene' => $i + 1]);
+                if ($cast) {
+                    $characters = \App\Models\Character::query()->whereIn('id', $cast)->where('workspace_id', $workspaceId)->where('status', 'active')->get()->keyBy('id');
+                    $missing = array_values(array_diff($cast, $characters->keys()->all()));
+                    if ($missing) return $this->fail('invalid_character', 'No such character in this workspace.', 422, ['scene' => $i + 1, 'character_id' => $missing[0]]);
+                    $scene['character_id'] = $cast[0];
+                    if (count($cast) > 1) $scene['character_ids'] = $cast;
+                    $scene['character_has_photo'] = $characters->contains(fn ($c) => (bool) $c->reference_asset_id);
                 }
                 if (! empty($row['voice_id'])) {
                     $sceneVoice = VoiceController::resolve($workspaceId, (string) $row['voice_id']);

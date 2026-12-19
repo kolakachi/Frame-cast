@@ -13,7 +13,7 @@ use App\Services\Generation\TTS\RoutingTTSAdapter;
  * script.
  *
  * A planned scene: ['line' => string, 'visual' => string, 'label'?, 'duration_seconds'?, 'motion'?, 'character_id'?,
- * 'character_has_photo'?, 'voice'? => ['voice_id' => ..., 'provider' => ...]].
+ * 'character_ids'? (the whole cast, main character first, when more than one), 'character_has_photo'?, 'voice'? => ['voice_id' => ..., 'provider' => ...]].
  */
 final class PlannedScenes
 {
@@ -98,6 +98,7 @@ final class PlannedScenes
                 'duration_seconds' => (float) ($scene['duration_seconds'] ?? self::seconds($line)),
                 'visual_prompt' => mb_substr((string) ($scene['visual'] ?? ''), 0, 2000),
                 'character_id' => isset($scene['character_id']) ? (int) $scene['character_id'] : null,
+                'character_ids' => count((array) ($scene['character_ids'] ?? [])) > 1 ? array_map('intval', $scene['character_ids']) : null,
                 'voice' => is_array($scene['voice'] ?? null) ? array_filter($scene['voice']) : null,
                 'planned' => array_filter([
                     'planned_duration' => isset($scene['duration_seconds']) ? (int) $scene['duration_seconds'] : null,
