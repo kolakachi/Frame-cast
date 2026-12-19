@@ -1167,8 +1167,11 @@ trait RendersExportScenes
 
     protected function shouldUseFit(Scene $scene, bool $isVideo): bool
     {
+        // A clip shows whole (blurred bars where its shape differs): "crop" is every scene's stored default, so it
+        // can't mean "crop my clip". "fill" is the explicit ask to crop a clip to the frame (a 3:2 HappyWan clip in a
+        // 16:9 film, 2026-12-19).
         if ($isVideo) {
-            return true;
+            return data_get($scene->motion_settings_json, 'fit') !== 'fill';
         }
 
         return data_get($scene->motion_settings_json, 'fit', 'crop') === 'fit';

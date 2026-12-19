@@ -57,7 +57,7 @@ class EditorSettings
             'motion_settings_json' => ['semantics' => 'Replace object. Null uses render defaults. Motion applies to still images; fit also affects framing.', 'fields' => [
                 'effect' => $f('string', 'string|in:zoom_in,zoom_out,pan_left,pan_right,pan_up,pan_down,pan_zoom,static', '', 'zoom_in'),
                 'intensity' => $f('string', 'string|in:subtle,moderate,dramatic', '', 'moderate'),
-                'fit' => $f('string', 'string|in:fit,crop', 'fit contains the full image; crop fills the frame.', 'crop'),
+                'fit' => $f('string', 'string|in:fit,crop,fill', 'fit contains the full image; crop fills the frame (stills). A clip always shows whole, with blurred bars when its shape differs from the video; fill crops a clip to fill the frame instead.', 'crop'),
             ]],
             'sound_settings_json' => ['semantics' => 'Replace object. Null uses default gain. sound_asset_id is separate.', 'fields' => [
                 'volume' => $f('number', 'numeric|min:0|max:200', 'Percent gain; 0 mutes.', 100),

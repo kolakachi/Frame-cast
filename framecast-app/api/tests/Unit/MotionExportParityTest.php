@@ -32,6 +32,10 @@ class MotionExportParityTest extends TestCase
             new Scene(['motion_settings_json' => ['fit' => 'crop']]),
             true,
         ));
+        $this->assertFalse($renderer->usesFit(
+            new Scene(['motion_settings_json' => ['fit' => 'fill']]),
+            true,
+        ));
     }
 
     private function renderer(): object
