@@ -1186,7 +1186,8 @@ class DeveloperApiTest extends TestCase
         $withChar = $this->quote($key, ['visual_mode' => 'ai_images', 'character_id' => $char->id])->assertStatus(201)->assertJsonPath('data.credits.breakdown.character_reference', true);
         $factory = app(\App\Services\Generation\Image\ImageAdapterFactory::class);
         $this->assertSame($factory->costFor(null), $plain->json('data.credits.breakdown.visual_per_scene'));
-        $this->assertSame($factory->referenceGenerationCost(null), $withChar->json('data.credits.breakdown.visual_per_scene'));
+        // Quoted at what the image job charges a character still (gpt-image-2 /edits), not the cheaper nano-banana rate.
+        $this->assertSame(\App\Services\CreditService::AI_CHARACTER, $withChar->json('data.credits.breakdown.visual_per_scene'));
     }
 
     public function test_quote_create_poll_and_fetch(): void

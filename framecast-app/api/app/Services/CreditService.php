@@ -1306,7 +1306,9 @@ class CreditService
     public function perSceneCost(string $visualMode, ?string $voiceId = null, bool $usesCharacter = false, ?string $animateTier = null, ?string $animateQuality = null, ?string $animationPacing = null): array
     {
         $images = app(\App\Services\Generation\Image\ImageAdapterFactory::class);
-        $aiPerScene = $usesCharacter ? $images->referenceGenerationCost(null) : $images->costFor(null);
+        // A character's still is made on gpt-image-2 /edits and charged AI_CHARACTER (GenerateProjectAIImagesJob); quoting
+        // nano-banana-pro's 35 left a 30-shot drama 375 credits short of its last clips (2026-12-19).
+        $aiPerScene = $usesCharacter ? $images->referenceGenerationCost('gpt-image-2') : $images->costFor(null);
 
         return [
             'visual' => match ($visualMode) {

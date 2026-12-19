@@ -46,7 +46,8 @@ final class PlannedScenes
         $perScene = [];
         foreach ($scenes as $scene) {
             $reference = isset($scene['character_id']) ? ! empty($scene['character_has_photo']) : $projectCharacter;
-            $still = $reference ? $images->referenceGenerationCost(null) : $images->costFor(null);
+            // Charged as the image job charges a character still: gpt-image-2 /edits (AI_CHARACTER).
+            $still = $reference ? $images->referenceGenerationCost('gpt-image-2') : $images->costFor(null);
             $visual = match ($visualMode) {
                 'ai_images', 'ai_broll' => $still,
                 'ai_video' => $still + CreditService::animationCost($tier, CreditService::videoQuality($tier, $quality), self::clipSeconds($scene, $pacing)),
