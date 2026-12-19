@@ -2199,6 +2199,17 @@ class DeveloperApiTest extends TestCase
         $this->assertSame(1, DB::table('credit_ledger')->where('operation', 'ugc_variant_preview')->count());
     }
 
+    public function test_an_animate_edit_can_ask_for_the_clips_own_sound(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant('creator', 10000);
+        [$id, [$sid]] = $this->editableVideo($key, $ws->id);
+        $this->applyEditorChanges($key, $id, [['op' => 'animate', 'scene_id' => $sid, 'tier' => 'happywan', 'quality' => '480p', 'duration_seconds' => 5, 'with_sound' => true]])
+            ->assertOk()->assertJsonPath('data.applied.0.ok', true);
+        $this->assertTrue((bool) data_get(Scene::find($sid)->image_generation_settings_json, 'animation_with_sound'));
+        Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class, fn ($job) => $job->withSound === true);
+    }
+
     public function test_spokesperson_waits_for_current_narration(): void
     {
         [$ws, , $key] = $this->tenant();

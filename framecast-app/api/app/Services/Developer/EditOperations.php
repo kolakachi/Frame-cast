@@ -56,7 +56,7 @@ class EditOperations
             'swap_visual' => ['scene' => true, 'family' => 'visuals', 'spends' => false, 'description' => 'Replace the visual with a library asset, or search stock by query.', 'inputs' => ['scene_id' => 'int', 'visual_asset_id' => 'int?', 'query' => 'string?', 'visual_type' => 'string?']],
             'generate_image' => ['scene' => true, 'family' => 'visuals', 'spends' => true, 'description' => 'Generate an AI still from the scene\'s visual prompt (and character, if set).', 'inputs' => ['scene_id' => 'int', 'model_key' => 'string?', 'style' => 'string?', 'prompt_override' => 'string?']],
             'edit_image' => ['scene' => true, 'family' => 'visuals', 'spends' => true, 'description' => 'Edit the scene\'s image with an instruction.', 'inputs' => ['scene_id' => 'int', 'instruction' => 'string', 'model_key' => 'string?']],
-            'animate' => ['scene' => true, 'family' => 'visuals', 'spends' => true, 'description' => 'Animate the scene\'s still into a motion clip (or a lip-synced spokesperson).', 'inputs' => ['scene_id' => 'int', 'tier' => implode('|', self::ANIMATE_TIERS), 'duration_seconds' => '2..30? (held to the model\'s own lengths)', 'motion_prompt' => 'string?', 'lipsync_engine' => 'string?', 'quality' => 'string?', 'consent' => 'bool?']],
+            'animate' => ['scene' => true, 'family' => 'visuals', 'spends' => true, 'description' => 'Animate the scene\'s still into a motion clip (or a lip-synced spokesperson).', 'inputs' => ['scene_id' => 'int', 'tier' => implode('|', self::ANIMATE_TIERS), 'duration_seconds' => '2..30? (held to the model\'s own lengths)', 'motion_prompt' => 'string?', 'lipsync_engine' => 'string?', 'quality' => 'string?', 'with_sound' => 'bool? the clip makes its own sound (ambience, effects) on models that do; a spoken line on HappyWan always has it', 'consent' => 'bool?']],
             'cancel_animation' => ['scene' => true, 'family' => 'visuals', 'spends' => false, 'description' => 'Cancel an animation in progress.', 'inputs' => ['scene_id' => 'int']],
             'revert_animation' => ['scene' => true, 'family' => 'visuals', 'spends' => false, 'description' => 'Go back to the still.', 'inputs' => ['scene_id' => 'int']],
             'regenerate_music' => ['scene' => true, 'family' => 'music_and_sound', 'spends' => true, 'description' => 'Generate a new music bed for the scene from a mood.', 'inputs' => ['scene_id' => 'int', 'mood' => 'string', 'duration_seconds' => '3..30?']],
@@ -84,7 +84,7 @@ class EditOperations
             'swap_visual' => ['scene_id' => $sid, 'visual_asset_id' => ['nullable', 'integer'], 'query' => ['nullable', 'string', 'max:200'], 'visual_type' => ['nullable', 'string', 'max:64']],
             'generate_image' => ['scene_id' => $sid, 'style' => ['nullable', 'string', 'max:64'], 'prompt_override' => ['nullable', 'string', 'max:1000'], 'model_key' => ['nullable', 'string', 'max:40']],
             'edit_image' => ['scene_id' => $sid, 'instruction' => ['required', 'string', 'max:2000'], 'model_key' => ['nullable', 'string', 'max:40']],
-            'animate' => ['scene_id' => $sid, 'tier' => ['required', 'in:'.implode(',', self::ANIMATE_TIERS)], 'duration_seconds' => ['nullable', 'integer', 'min:2', 'max:30'], 'motion_prompt' => ['nullable', 'string', 'max:1000'], 'lipsync_engine' => ['nullable', 'string', 'max:32'], 'quality' => ['nullable', 'string', 'max:16'], 'consent' => ['nullable', 'boolean']],
+            'animate' => ['scene_id' => $sid, 'tier' => ['required', 'in:'.implode(',', self::ANIMATE_TIERS)], 'duration_seconds' => ['nullable', 'integer', 'min:2', 'max:30'], 'motion_prompt' => ['nullable', 'string', 'max:1000'], 'lipsync_engine' => ['nullable', 'string', 'max:32'], 'quality' => ['nullable', 'string', 'max:16'], 'with_sound' => ['nullable', 'boolean'], 'consent' => ['nullable', 'boolean']],
             'regenerate_music' => ['scene_id' => $sid, 'mood' => ['required', 'string', 'min:2', 'max:100'], 'duration_seconds' => ['nullable', 'integer', 'min:3', 'max:30']],
             'update_project' => ['title' => ['nullable', 'string', 'max:255'], 'aspect_ratio' => ['nullable', 'in:9:16,1:1,16:9'], 'channel_id' => ['nullable', 'integer'], 'brand_kit_id' => ['nullable', 'integer'], 'music_asset_id' => ['nullable', 'integer'], 'music_settings_json' => ['nullable', 'array']],
             'generate_hooks' => [],
@@ -111,7 +111,7 @@ class EditOperations
                     return (int) CreditService::spokespersonCost($voiceoverSeconds, $c['lipsync_engine'] ?? data_get($scene?->image_generation_settings_json, 'lipsync_engine'));
                 }
 
-                return CreditService::animationCost($c['tier'], CreditService::videoQuality($c['tier'], $c['quality'] ?? null), $seconds)
+                return CreditService::animationCost($c['tier'], CreditService::videoQuality($c['tier'], $c['quality'] ?? null), $seconds, (bool) ($c['with_sound'] ?? false))
                     + self::spokenResync($scene, (float) $seconds, (string) $c['tier']);
             })(),
             'regenerate_music' => CreditService::AI_MUSIC,
@@ -169,7 +169,7 @@ class EditOperations
                 : $sceneController()->swapVisual($req(array_filter(['query' => $c['query'] ?? null, 'visual_type' => $c['visual_type'] ?? null], fn ($v) => $v !== null)), $sid, app(\App\Services\Generation\Visual\VisualProviderAdapter::class)),
             'generate_image' => $sceneController()->generateImage($req(array_filter(array_intersect_key($c, array_flip(['model_key', 'style', 'prompt_override'])), fn ($v) => $v !== null)), $sid),
             'edit_image' => $sceneController()->editImage($req(array_filter(['instruction' => $c['instruction'], 'model_key' => $c['model_key'] ?? null], fn ($v) => $v !== null)), $sid),
-            'animate' => $sceneController()->animate($req(array_filter(array_intersect_key($c, array_flip(['tier', 'duration_seconds', 'motion_prompt', 'lipsync_engine', 'quality', 'consent'])), fn ($v) => $v !== null)), $sid),
+            'animate' => $sceneController()->animate($req(array_filter(array_intersect_key($c, array_flip(['tier', 'duration_seconds', 'motion_prompt', 'lipsync_engine', 'quality', 'with_sound', 'consent'])), fn ($v) => $v !== null)), $sid),
             'cancel_animation' => $sceneController()->cancelAnimation($req([]), $sid),
             'use_animation_history' => $sceneController()->useAnimationFromHistory($req(['asset_id' => $c['asset_id']]), $sid),
             'revert_animation' => $sceneController()->revertAnimation($req([]), $sid),
