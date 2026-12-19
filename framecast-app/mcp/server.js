@@ -339,7 +339,7 @@ function buildServer(token, profile = 'full') {
     'estimate_video',
     {
       title: 'Estimate a Classic video',
-      description: 'Classic only (see the server instructions; Create via weave_start is the default). Price a scene-by-scene video before making it. Returns a quote_id with the credit range (min/max), scene count, balance, whether the workspace can afford it, and "chosen": the brand kit, channel, niche, character, music and voice it resolved to, by name. Show the quote and the choices to the user; create_video needs the quote_id and the quote expires in 10 minutes. You may pick styles, kits, channels, niches and voices yourself from the list_* tools when the user has not named one. Nothing is built or charged by estimating.',
+      description: 'Classic only (see the server instructions; Create via weave_start is the default). Price a scene-by-scene video before making it. Returns a quote_id with the credit range (min/max; breakdown.notes says how it adds up, and breakdown.lip_sync is the cost of spoken lines), scene count, balance, whether the workspace can afford it, and "chosen": the brand kit, channel, niche, character, music and voice it resolved to, by name. Show the quote and the choices to the user; create_video needs the quote_id and the quote expires in 10 minutes. You may pick styles, kits, channels, niches and voices yourself from the list_* tools when the user has not named one. Nothing is built or charged by estimating.',
       inputSchema: z.object({
         scenes: z.array(z.object({
           line: z.string().max(1000).optional().describe('What is said in this shot, word for word (dialogue or narration). Leave out for a silent shot.'),

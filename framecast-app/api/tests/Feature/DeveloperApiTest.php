@@ -131,6 +131,11 @@ class DeveloperApiTest extends TestCase
         $this->assertSame(0, $q->json('data.credits.breakdown.per_scene.0.voice'), 'a silent shot is not voiced');
         $this->assertSame(0, $q->json('data.credits.breakdown.per_scene.0.lipsync'), 'a silent shot is not lip-synced');
         $this->assertSame(60, $q->json('data.credits.breakdown.per_scene.1.lipsync'), "a character's line is spoken: its 5 s clip lip-synced");
+        $this->assertSame(120, $q->json('data.credits.breakdown.lip_sync'), 'lip-sync is its own line, so the total adds up from what is shown');
+        $this->assertSame(2, $q->json('data.credits.breakdown.spoken_scenes'));
+        $b = $q->json('data.credits.breakdown');
+        $this->assertSame($q->json('data.credits.min'), $b['script_and_breakdown'] + $b['export'] + array_sum(array_column($b['per_scene'], 'visual')) + array_sum(array_column($b['per_scene'], 'voice')) + $b['lip_sync']);
+        $this->assertStringContainsString('delivery: "narration"', $b['notes'][0]);
         // Told to be narration, the same line is a voiceover and costs no sync.
         $narrated = $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [array_merge($shots[1], ['delivery' => 'narration'])]] + $body)->assertStatus(201);
         $this->assertSame(0, $narrated->json('data.credits.breakdown.per_scene.0.lipsync'));

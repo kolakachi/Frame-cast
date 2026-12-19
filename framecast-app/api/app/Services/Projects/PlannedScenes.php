@@ -81,6 +81,16 @@ final class PlannedScenes
                 'character_reference' => $projectCharacter || collect($scenes)->contains(fn ($s) => ! empty($s['character_has_photo'])),
                 'voice_per_scene' => $n ? (int) max(array_column($perScene, 'voice')) : 0,
                 'export' => CreditService::EXPORT,
+                // Lip-sync is its own line, so the total adds up from what is shown (2026-12-19: an agent summed the
+                // pictures and voices, found the total 888 credits higher, and nothing said why).
+                'lip_sync' => (int) array_sum(array_column($perScene, 'lipsync')),
+                'spoken_scenes' => count(array_filter($perScene, fn ($s) => $s['lipsync'] > 0)),
+                'notes' => array_values(array_filter([
+                    array_sum(array_column($perScene, 'lipsync')) > 0
+                        ? 'lip_sync: '.count(array_filter($perScene, fn ($s) => $s['lipsync'] > 0)).' spoken lines are lip-synced onto their clips at '.CreditService::VIDEO_LIPSYNC_PER_SECOND.' credits a second. A line with a character is spoken unless the shot says delivery: "narration" (a voiceover, no lip-sync).'
+                        : null,
+                    'credits_min = script_and_breakdown + export + every scene\'s visual + voice + lipsync; credits_max holds a tenth more.',
+                ])),
                 'per_scene' => $perScene,
             ],
         ];
