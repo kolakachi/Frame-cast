@@ -2207,6 +2207,8 @@ class DeveloperApiTest extends TestCase
         $this->applyEditorChanges($key, $id, [['op' => 'animate', 'scene_id' => $sid, 'tier' => 'happywan', 'quality' => '480p', 'duration_seconds' => 5, 'with_sound' => true]])
             ->assertOk()->assertJsonPath('data.applied.0.ok', true);
         $this->assertTrue((bool) data_get(Scene::find($sid)->image_generation_settings_json, 'animation_with_sound'));
+        // Priced at the clip's real length (7 s at 22 per 5 s = 31), not rounded to 5 s.
+        $this->assertSame(31, \App\Services\Developer\EditOperations::price('animate', Project::find($id), Scene::find($sid), ['tier' => 'happywan', 'quality' => '480p', 'duration_seconds' => 7]));
         Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class, fn ($job) => $job->withSound === true);
     }
 

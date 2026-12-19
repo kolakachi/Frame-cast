@@ -102,7 +102,9 @@ class EditOperations
             'generate_image' => app(ImageAdapterFactory::class)->generationCost($c['model_key'] ?? null, (bool) ($scene?->character_id && \App\Models\Character::query()->whereKey($scene->character_id)->where('workspace_id', $project->workspace_id)->whereNotNull('reference_asset_id')->exists())),
             'edit_image' => app(ImageAdapterFactory::class)->referenceGenerationCost(($c['model_key'] ?? null) ?: \App\Jobs\EditSceneImageJob::EDIT_MODEL),
             'animate' => (function () use ($c, $scene) {
-                $seconds = ((int) ($c['duration_seconds'] ?? 5)) >= 8 ? 10 : 5;
+                // The clip's real length on its model (HappyWan and Seedance take any second in their range, others 5 or
+                // 10): pricing it as 5 or 10 under-quoted a 7 s HappyWan clip, and the job then refused it (2026-12-19).
+                $seconds = \App\Services\Generation\Video\ReplicateI2VAdapter::lengthFor((string) $c['tier'], (int) ($c['duration_seconds'] ?? 5));
                 if ($c['tier'] === 'spokesperson') {
                     $audioId = data_get($scene?->voice_settings_json, 'audio_asset_id');
                     $audio = $audioId ? Asset::query()->find($audioId) : null;
