@@ -197,6 +197,29 @@ class SlowAnimationTest extends TestCase
         $this->assertSame('video', Asset::query()->find($scene->fresh()->visual_asset_id)->asset_type);
     }
 
+    /** A clip with sound that lands before its scene's voice keeps the line: the clip goes under it, never instead of it. */
+    public function test_a_clip_with_sound_landing_before_the_voice_keeps_the_line(): void
+    {
+        Event::fake([\App\Events\GenerationProgressed::class]);
+        \Illuminate\Support\Facades\Bus::fake([\App\Jobs\TranscribeAssetJob::class, \App\Jobs\LipSyncSceneJob::class]);
+        Schema::table('scenes', function (Blueprint $t) { $t->text('script_text')->nullable(); $t->text('voice_settings_json')->nullable(); $t->float('duration_seconds')->nullable(); });
+        $this->adapter(null, fn () => 'https://replicate.test/clip.mp4');
+        Http::fake(['replicate.test/*' => Http::response('mp4-bytes')]);
+        $storage = \Mockery::mock(\App\Services\Media\StorageService::class);
+        $storage->shouldReceive('put')->andReturn('b2://clip.mp4');
+        $storage->shouldReceive('extractPath')->andReturn(null);
+        $this->app->instance(\App\Services\Media\StorageService::class, $storage);
+        foreach (['Who gave you this number?' => 'under', '' => 'only'] as $line => $expected) {
+            [$scene] = $this->scene(['animation_in_progress' => true, 'animation_prediction_id' => 'pred-ok', 'animation_cost' => 51,
+                'animation_tier' => 'happywan', 'animation_with_sound' => true, 'animation_prediction_started_at' => now()->subMinute()->toIso8601String()]);
+            $scene->forceFill(['script_text' => $line, 'voice_settings_json' => ['voice_id' => 'Kore'], 'duration_seconds' => 6])->save();
+
+            app()->call([new AnimateSceneJob($scene->id, $scene->project_id, 'happywan', 5, null, 'pred-ok'), 'handle']);
+
+            $this->assertSame($expected, $scene->fresh()->voice_settings_json['clip_sound'], $line === '' ? 'a silent shot plays its clip' : 'the line, not yet voiced, still plays');
+        }
+    }
+
     public function test_an_unreachable_socket_server_cannot_fail_paid_work(): void
     {
         Broadcast::shouldReceive('queue')->andThrow(new RuntimeException('Pusher error: cURL error 7: Failed to connect to reverb'));

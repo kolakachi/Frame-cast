@@ -437,6 +437,7 @@ components:
               visual: { type: string, minLength: 3, maxLength: 2000, description: "The shot: who is in frame, action, setting, camera and light." }
               character_id: { type: integer }
               character_ids: { type: array, maxItems: 3, items: { type: integer }, description: "Everyone in a two- or three-person shot; each keeps their own face and clothes. The first leads." }
+              delivery: { type: string, enum: [spoken, narration], description: "spoken: the character on screen says the line, lip-synced to their voice (12 credits a second, ai_video only). narration: a voiceover. Default: spoken when the shot has a character and a line." }
               voice_id: { type: string, maxLength: 255 }
               duration_seconds: { type: integer, minimum: 2, maximum: 30 }
               motion: { type: string, maxLength: 1000 }

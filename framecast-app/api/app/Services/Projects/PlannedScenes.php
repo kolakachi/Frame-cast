@@ -13,7 +13,8 @@ use App\Services\Generation\TTS\RoutingTTSAdapter;
  * script.
  *
  * A planned scene: ['line' => string, 'visual' => string, 'label'?, 'duration_seconds'?, 'motion'?, 'character_id'?,
- * 'character_ids'? (the whole cast, main character first, when more than one), 'character_has_photo'?, 'voice'? => ['voice_id' => ..., 'provider' => ...]].
+ * 'character_ids'? (the whole cast, main character first, when more than one), 'character_has_photo'?, 'voice'? => ['voice_id' => ..., 'provider' => ...],
+ * 'delivery'? => 'spoken' (the character on screen says the line, lip-synced: LipSyncSceneJob) | 'narration' (a voiceover)].
  */
 final class PlannedScenes
 {
@@ -54,9 +55,13 @@ final class PlannedScenes
             $voiceId = (string) ($scene['voice']['voice_id'] ?? $defaultVoiceId ?? '');
             $voice = trim((string) ($scene['line'] ?? '')) === '' ? 0
                 : CreditService::ttsCostForEngine(RoutingTTSAdapter::engineFor($voiceId, array_filter(['provider' => $scene['voice']['provider'] ?? null])));
-            $visualTotal += $visual;
+            // A spoken line is lip-synced onto its clip for the clip's length, or the line's when that runs longer.
+            $lipsync = $visualMode === 'ai_video' && ($scene['delivery'] ?? 'narration') === 'spoken' && trim((string) ($scene['line'] ?? '')) !== ''
+                ? \App\Jobs\LipSyncSceneJob::cost(max(self::clipSeconds($scene, $pacing), self::seconds((string) $scene['line'])))
+                : 0;
+            $visualTotal += $visual + $lipsync;
             $voiceTotal += $voice;
-            $perScene[] = ['visual' => $visual, 'voice' => $voice];
+            $perScene[] = ['visual' => $visual, 'voice' => $voice, 'lipsync' => $lipsync];
         }
         $fixed = CreditService::SCRIPT + CreditService::BREAKDOWN + CreditService::EXPORT;
         $total = $fixed + $visualTotal + $voiceTotal;
@@ -99,7 +104,7 @@ final class PlannedScenes
                 'visual_prompt' => mb_substr((string) ($scene['visual'] ?? ''), 0, 2000),
                 'character_id' => isset($scene['character_id']) ? (int) $scene['character_id'] : null,
                 'character_ids' => count((array) ($scene['character_ids'] ?? [])) > 1 ? array_map('intval', $scene['character_ids']) : null,
-                'voice' => is_array($scene['voice'] ?? null) ? array_filter($scene['voice']) : null,
+                'voice' => array_filter((is_array($scene['voice'] ?? null) ? $scene['voice'] : []) + ['delivery' => $scene['delivery'] ?? null]) ?: null,
                 'planned' => array_filter([
                     'planned_duration' => isset($scene['duration_seconds']) ? (int) $scene['duration_seconds'] : null,
                     'planned_motion' => $scene['motion'] ?? null,

@@ -40,6 +40,7 @@ class QuoteController extends DeveloperController
             'scenes.*.character_id' => ['nullable', 'integer'],
             'scenes.*.character_ids' => ['nullable', 'array', 'max:3'],
             'scenes.*.character_ids.*' => ['integer', 'distinct'],
+            'scenes.*.delivery' => ['nullable', 'in:narration,spoken'],
             'scenes.*.voice_id' => ['nullable', 'string', 'max:255'],
             'scenes.*.duration_seconds' => ['nullable', 'integer', 'min:2', 'max:30'],
             'scenes.*.motion' => ['nullable', 'string', 'max:1000'],
@@ -109,6 +110,17 @@ class QuoteController extends DeveloperController
                     if (count($cast) > 1) $scene['character_ids'] = $cast;
                     $scene['character_has_photo'] = $characters->contains(fn ($c) => (bool) $c->reference_asset_id);
                 }
+                // Who says the line (owner, 2026-12-19): "spoken" = the character on screen says it, lip-synced to their
+                // voice; "narration" = a voiceover. A line with a character is spoken unless the shot says otherwise.
+                $delivery = (string) ($row['delivery'] ?? '') ?: ($cast && ($scene['line'] ?? '') !== '' ? 'spoken' : 'narration');
+                if ($delivery === 'spoken' && ($scene['line'] ?? '') === '') {
+                    return $this->fail('invalid_scenes', 'A spoken shot needs a line to say.', 422, ['scene' => $i + 1]);
+                }
+                if ($delivery === 'spoken' && ($input['visual_mode'] ?? null) !== 'ai_video') {
+                    if (! empty($row['delivery'])) return $this->fail('invalid_scenes', 'Spoken lines are lip-synced onto clips: use visual_mode ai_video, or delivery narration.', 422, ['scene' => $i + 1]);
+                    $delivery = 'narration';
+                }
+                $scene['delivery'] = $delivery;
                 if (! empty($row['voice_id'])) {
                     $sceneVoice = VoiceController::resolve($workspaceId, (string) $row['voice_id']);
                     if (! $sceneVoice) return $this->fail('invalid_voice', 'No such voice in this workspace. List voices with GET /voices.', 422, ['scene' => $i + 1, 'voice_id' => $row['voice_id']]);

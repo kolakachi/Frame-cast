@@ -231,6 +231,8 @@ class GenerateTTSJob implements ShouldQueue, \App\Services\Developer\RepeatableA
             // One-shot spokesperson: voice is ready — fire the talking-video job
             // if the image is also ready (idempotent guard inside).
             rescue(fn () => \App\Jobs\GenerateTalkingVideoJob::maybeDispatchForScene($scene));
+            // A spoken line whose clip is already made: sync the character's mouth to this voice (LipSyncSceneJob).
+            rescue(fn () => \App\Jobs\LipSyncSceneJob::maybeDispatch($scene), report: false);
 
             app(CreditService::class)->deductQuietly(
                 (int) $project->workspace_id,

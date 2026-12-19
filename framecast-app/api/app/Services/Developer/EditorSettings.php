@@ -32,6 +32,7 @@ class EditorSettings
                 'speed' => $f('number', 'numeric|min:0.25|max:4', 'Playback multiplier. OpenAI native; Gemini/clones use tempo processing.', 1),
                 'stability' => $f('string', 'string|in:low,medium,high', 'Legacy saved preference; current adapters do not consume it. No audible effect promised.', 'medium'),
                 'voice_prompt' => $f('string|null', 'nullable|string|max:2000', 'Delivery direction: used by Gemini only; other engines ignore it.'),
+                'delivery' => $f('string', 'string|in:narration,spoken', 'spoken: the character on screen says the line; once the scene has a clip and a voice, the mouth is lip-synced to the voice (12 credits a second, ai_video clips only). narration: a voiceover, no lip-sync.', 'narration'),
                 'language' => $f('string', 'string|max:16', 'Single-scene regeneration uses this language; bulk uses project primary_language.'),
                 'volume' => $f('number', 'numeric|min:0|max:200', 'Percent mix gain, not generation; 0 mutes.', 100),
                 'audio_asset_id' => $f('integer|null', 'nullable|integer', 'Existing workspace audio. A new asset clears stale narration; null detaches audio.'),

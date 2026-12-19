@@ -97,7 +97,8 @@ class EditOperations
     {
         return match ($op) {
             'rerecord_all', 'restyle_all', 'animate_all' => (int) ($c['preview']['total_cost'] ?? 0),
-            'regenerate_voice' => CreditService::ttsCostForEngine(RoutingTTSAdapter::engineFor((string) data_get($scene?->voice_settings_json, 'voice_id', GeminiVoices::DEFAULT_VOICE), (array) ($scene?->voice_settings_json ?? []))),
+            'regenerate_voice' => CreditService::ttsCostForEngine(RoutingTTSAdapter::engineFor((string) data_get($scene?->voice_settings_json, 'voice_id', GeminiVoices::DEFAULT_VOICE), (array) ($scene?->voice_settings_json ?? [])))
+                + self::spokenResync($scene, null),
             'generate_image' => app(ImageAdapterFactory::class)->generationCost($c['model_key'] ?? null, (bool) ($scene?->character_id && \App\Models\Character::query()->whereKey($scene->character_id)->where('workspace_id', $project->workspace_id)->whereNotNull('reference_asset_id')->exists())),
             'edit_image' => app(ImageAdapterFactory::class)->referenceGenerationCost(($c['model_key'] ?? null) ?: \App\Jobs\EditSceneImageJob::EDIT_MODEL),
             'animate' => (function () use ($c, $scene) {
@@ -110,11 +111,32 @@ class EditOperations
                     return (int) CreditService::spokespersonCost($voiceoverSeconds, $c['lipsync_engine'] ?? data_get($scene?->image_generation_settings_json, 'lipsync_engine'));
                 }
 
-                return CreditService::animationCost($c['tier'], CreditService::videoQuality($c['tier'], $c['quality'] ?? null), $seconds);
+                return CreditService::animationCost($c['tier'], CreditService::videoQuality($c['tier'], $c['quality'] ?? null), $seconds)
+                    + self::spokenResync($scene, (float) $seconds);
             })(),
             'regenerate_music' => CreditService::AI_MUSIC,
+            // Making a line spoken lip-syncs the clip the scene already has.
+            'update_scene' => data_get($c, 'settings.voice_settings_json.delivery') === 'spoken' && data_get($scene?->voice_settings_json, 'delivery') !== 'spoken'
+                ? self::spokenResync($scene?->replicate()->forceFill(['voice_settings_json' => ['delivery' => 'spoken'] + (array) $scene->voice_settings_json]), null) : 0,
             default => 0,
         };
+    }
+
+    /**
+     * A spoken scene's new voice or new clip is lip-synced again (LipSyncSceneJob), so its price includes that sync: for
+     * the new clip's length, else the scene's. Nothing for narration, or before the scene has both a clip and a voice.
+     */
+    private static function spokenResync(?Scene $scene, ?float $clipSeconds): int
+    {
+        if (! $scene || data_get($scene->voice_settings_json, 'delivery') !== 'spoken') return 0;
+        if (! data_get($scene->voice_settings_json, 'audio_asset_id') && $clipSeconds === null) return 0;
+        $visual = $scene->visual_asset_id ? Asset::query()->find($scene->visual_asset_id) : null;
+        if ($clipSeconds === null && (! $visual || $visual->asset_type !== 'video')) return 0;
+
+        $audioId = (int) data_get($scene->voice_settings_json, 'audio_asset_id');
+        $voiceSeconds = $audioId ? (float) (Asset::query()->find($audioId)?->duration_seconds ?? 0) : 0.0;
+
+        return \App\Jobs\LipSyncSceneJob::cost(max((float) ($clipSeconds ?? $visual?->duration_seconds ?? 0), (float) $scene->duration_seconds, $voiceSeconds));
     }
 
     /**

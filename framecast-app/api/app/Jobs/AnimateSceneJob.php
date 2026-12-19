@@ -315,7 +315,10 @@ class AnimateSceneJob implements ShouldQueue
             // as the clip.
             $fill = ['visual_asset_id' => $asset->getKey()];
             $voice = $scene->voice_settings_json ?? [];
-            $narrated = ! empty($voice['audio_asset_id']);
+            // A scene with a line is narrated even when its voice is not made yet: stills chain their clips and voices
+            // come after every still, so a clip with sound often lands first, and treating its scene as unvoiced set it to
+            // play only the clip (owner, 2026-12-19: the line went missing from the export).
+            $narrated = ! empty($voice['audio_asset_id']) || trim((string) $scene->script_text) !== '';
             if (! empty($speakAudio)) $voice['clip_sound'] = 'off';
             elseif ($withSound) $voice['clip_sound'] = $narrated ? 'under' : 'only';
             if ((! $narrated || ($voice['clip_sound'] ?? 'off') === 'only') && \Illuminate\Support\Facades\Schema::hasColumn('scenes', 'duration_seconds')) {
@@ -351,6 +354,9 @@ class AnimateSceneJob implements ShouldQueue
             ]);
 
             $this->shareClipWith($asset, $scene);
+
+            // A spoken line: the character's mouth is synced to the scene's voice once both exist (LipSyncSceneJob).
+            rescue(fn () => LipSyncSceneJob::maybeDispatch($scene), report: false);
 
             // A clip collected after the wait ran out lands while the user may be elsewhere: tell them.
             if ($this->resumePredictionId && data_get($scene->image_generation_settings_json, 'animation_still_rendering')) {

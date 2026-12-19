@@ -122,12 +122,18 @@ class DeveloperApiTest extends TestCase
         $q = $this->withToken($key)->postJson('/api/developer/v1/quotes', $body)->assertStatus(201);
         $images = app(\App\Services\Generation\Image\ImageAdapterFactory::class);
         // Shot 1: still + 4 s HappyWan 480p, silent. Shot 2: still + 5 s, a line. Shot 3: still + its pacing length, a line.
-        $expected = $images->costFor(null) * 3 + 41 + 51 + CreditService::animationCost('happywan', '480p', \App\Services\AnimatedShotPlan::requestSeconds(null)) + 3 + 3;
+        // Shots 2 and 3 have a character and a line, so they are spoken: each 5 s clip is lip-synced (12 credits a second).
+        $expected = $images->costFor(null) * 3 + 41 + 51 + CreditService::animationCost('happywan', '480p', \App\Services\AnimatedShotPlan::requestSeconds(null)) + 3 + 3 + 60 + 60;
         $this->assertSame(3, $q->json('data.scenes.min'));
         $this->assertSame(3, $q->json('data.scenes.max'));
         $this->assertSame($expected, $q->json('data.credits.min'), 'known scenes: their own price');
         $this->assertSame((int) ceil($expected * 1.1), $q->json('data.credits.max'), 'a tenth held over it');
         $this->assertSame(0, $q->json('data.credits.breakdown.per_scene.0.voice'), 'a silent shot is not voiced');
+        $this->assertSame(0, $q->json('data.credits.breakdown.per_scene.0.lipsync'), 'a silent shot is not lip-synced');
+        $this->assertSame(60, $q->json('data.credits.breakdown.per_scene.1.lipsync'), "a character's line is spoken: its 5 s clip lip-synced");
+        // Told to be narration, the same line is a voiceover and costs no sync.
+        $narrated = $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [array_merge($shots[1], ['delivery' => 'narration'])]] + $body)->assertStatus(201);
+        $this->assertSame(0, $narrated->json('data.credits.breakdown.per_scene.0.lipsync'));
 
         $id = $this->create($key, $q->json('data.quote_id'))->assertStatus(202)->json('data.video.id');
         $project = Project::query()->findOrFail($id);
@@ -154,6 +160,8 @@ class DeveloperApiTest extends TestCase
         $this->assertSame((int) $bo->id, (int) $scenes[2]->character_id, 'the first of a two-shot leads');
         $this->assertSame([(int) $bo->id, (int) $ada->id], $scenes[2]->character_ids, 'everyone in the two-shot is kept');
         $this->assertSame('Puck', $scenes[2]->voice_settings_json['voice_id'], "each character's own voice");
+        $this->assertSame('spoken', $scenes[1]->voice_settings_json['delivery'], 'the character on screen says the line');
+        $this->assertSame('narration', $scenes[0]->voice_settings_json['delivery'], 'a silent shot is narration (silence)');
         $this->assertSame('Kore', $scenes[0]->voice_settings_json['voice_id'], 'the default where none is given');
         $this->assertSame('The photo', $scenes[2]->label);
         Bus::assertDispatched(\App\Jobs\GenerateVisualBriefJob::class);
@@ -177,6 +185,10 @@ class DeveloperApiTest extends TestCase
         $this->withToken($key)->postJson('/api/developer/v1/quotes', ['animate_quality' => '4k'] + $body)
             ->assertStatus(422)->assertJsonPath('error.code', 'invalid_animate_quality');
         $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [['visual' => 'A silent wave.']]] + $body)
+            ->assertStatus(422)->assertJsonPath('error.code', 'invalid_scenes');
+        $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [['line' => 'Hi.', 'visual' => 'A wave.'], ['visual' => 'Ada nods.', 'delivery' => 'spoken']]] + $body)
+            ->assertStatus(422)->assertJsonPath('error.code', 'invalid_scenes')->assertJsonPath('error.context.scene', 2);
+        $this->withToken($key)->postJson('/api/developer/v1/quotes', ['scenes' => [['line' => 'Hi.', 'visual' => 'A wave.', 'delivery' => 'spoken']], 'visual_mode' => 'ai_images'])
             ->assertStatus(422)->assertJsonPath('error.code', 'invalid_scenes');
     }
 
@@ -988,6 +1000,82 @@ class DeveloperApiTest extends TestCase
         $this->assertStringContainsString("never give one person another's face or costume", $sent['prompt']);
         $this->assertStringContainsString('Morrel: grey frock coat', $sent['prompt']);
         $this->assertStringContainsString('Widescreen 16:9', $sent['prompt'], 'the frame follows the video');
+    }
+
+    /** A spoken line: the character's mouth is synced to the scene's voice once clip and voice exist; narration is not. */
+    public function test_a_spoken_line_is_lip_synced_to_its_voice_and_narration_restores_the_clip(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant('creator', 500);
+        [$id, [$s1]] = $this->editableVideo($key, $ws->id);
+        $tmp = sys_get_temp_dir().'/lipsync-test-'.uniqid();
+        mkdir($tmp);
+        // A 2 s clip with sound, and a 3 s line: the line runs past the clip.
+        \Illuminate\Support\Facades\Process::run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=gray:s=160x90:d=2', '-f', 'lavfi', '-i', 'sine=f=220:d=2', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', "$tmp/clip.mp4"]);
+        \Illuminate\Support\Facades\Process::run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=f=440:d=3', "$tmp/voice.wav"]);
+        $asset = fn (array $a) => DB::table('assets')->insertGetId($a + ['workspace_id' => $ws->id, 'title' => 'x', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        $clip = $asset(['asset_type' => 'video', 'storage_url' => 'https://b2/clip.mp4', 'mime_type' => 'video/mp4', 'duration_seconds' => 2, 'tags' => json_encode(['ai_animated', 'with_sound'])]);
+        $voice = $asset(['asset_type' => 'audio', 'storage_url' => 'https://b2/voice.wav', 'mime_type' => 'audio/wav', 'duration_seconds' => 3]);
+        Scene::query()->whereKey($s1)->update(['visual_asset_id' => $clip, 'voice_settings_json' => json_encode(['audio_asset_id' => $voice, 'voice_id' => 'Kore', 'clip_sound' => 'under'])]);
+        $this->assertNull(\App\Jobs\LipSyncSceneJob::pending(Scene::query()->find($s1)), 'narration is never lip-synced');
+
+        $storage = \Mockery::mock(\App\Services\Media\StorageService::class);
+        $storage->shouldReceive('get')->andReturnUsing(fn ($url) => file_get_contents(str_contains($url, 'clip') ? "$tmp/clip.mp4" : "$tmp/voice.wav"));
+        $storage->shouldReceive('put')->andReturn('https://b2/spoken.mp4');
+        $sent = [];
+        $sync = \Mockery::mock(\App\Services\Generation\Video\ReplicateLipsyncAdapter::class);
+        $sync->shouldReceive('sync')->andReturnUsing(function ($video, $audio) use (&$sent, $tmp) {
+            $sent[] = (float) trim(\Illuminate\Support\Facades\Process::run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', $audio])->output());
+            copy("$tmp/clip.mp4", $out = "$tmp/synced-".count($sent).'.mp4');
+
+            return $out;
+        });
+        $credits = app(CreditService::class);
+        $before = $credits->balance($ws->id);
+
+        // Made spoken in the editor: priced as a 3 s sync (the line is longer than the clip), and queued once applied.
+        $rev = $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/project")->json('data.revision');
+        $change = [['op' => 'update_scene', 'scene_id' => $s1, 'settings' => ['voice_settings_json' => ['delivery' => 'spoken']]]];
+        $pid = $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals", ['revision' => $rev, 'changes' => $change])->assertStatus(201)
+            ->assertJsonPath('data.credits.max', 36)->json('data.proposal_id');
+        $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals/{$pid}/apply")->assertOk()->assertJsonPath('data.failed', 0);
+        Bus::assertDispatched(\App\Jobs\LipSyncSceneJob::class, fn ($j) => $j->sceneId === $s1);
+
+        (new \App\Jobs\LipSyncSceneJob($s1))->handle($credits, $storage, $sync);
+        $scene = Scene::query()->findOrFail($s1);
+        $synced = \App\Models\Asset::query()->findOrFail($scene->visual_asset_id);
+        $this->assertNotSame($clip, (int) $synced->getKey(), 'the scene shows the synced clip');
+        $this->assertContains('lipsync', $synced->tags);
+        $this->assertEqualsWithDelta(3.0, $sent[0], 0.1, 'the voice is padded to cover the longer of clip and line');
+        $this->assertSame('under', $scene->voice_settings_json['clip_sound'], "the clip's own sound stays under the line");
+        $this->assertSame($clip, (int) $scene->image_generation_settings_json['lipsync_source_asset_id']);
+        $this->assertSame($before - 36, $credits->balance($ws->id), '3 s at 12 credits a second');
+        $this->assertNull(\App\Jobs\LipSyncSceneJob::pending($scene), 'synced to this voice: nothing more to do');
+
+        // A new voice re-syncs from the clip as it was made, not from the synced one.
+        $voice2 = $asset(['asset_type' => 'audio', 'storage_url' => 'https://b2/voice2.wav', 'mime_type' => 'audio/wav', 'duration_seconds' => 3]);
+        $scene->forceFill(['voice_settings_json' => ['audio_asset_id' => $voice2] + $scene->voice_settings_json])->save();
+        $this->assertSame(['source' => $clip, 'audio' => $voice2, 'visual' => (int) $synced->getKey()], \App\Jobs\LipSyncSceneJob::pending($scene->fresh()));
+
+        // A failed sync is refunded, keeps the clip it had, and is not retried in a loop.
+        $broken = \Mockery::mock(\App\Services\Generation\Video\ReplicateLipsyncAdapter::class);
+        $broken->shouldReceive('sync')->once()->andThrow(new \RuntimeException('Lip-sync failed: no face'));
+        $mid = $credits->balance($ws->id);
+        (new \App\Jobs\LipSyncSceneJob($s1))->handle($credits, $storage, $broken);
+        $this->assertSame($mid, $credits->balance($ws->id), 'a failed sync is free');
+        $this->assertSame((int) $synced->getKey(), (int) $scene->fresh()->visual_asset_id);
+        $this->assertStringContainsString('no face', $scene->fresh()->image_generation_settings_json['lipsync_last_error']);
+        $this->assertNull(\App\Jobs\LipSyncSceneJob::pending($scene->fresh()), 'left until the clip or voice changes');
+
+        // Back to narration: the clip as it was made, its sound under the voiceover.
+        $rev = $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/project")->json('data.revision');
+        $pid = $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals", ['revision' => $rev, 'changes' => [['op' => 'update_scene', 'scene_id' => $s1, 'settings' => ['voice_settings_json' => ['delivery' => 'narration']]]]])
+            ->assertStatus(201)->assertJsonPath('data.credits.max', 0)->json('data.proposal_id');
+        $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals/{$pid}/apply")->assertOk()->assertJsonPath('data.failed', 0);
+        $this->assertSame($clip, (int) $scene->fresh()->visual_asset_id);
+        $this->assertSame('under', $scene->fresh()->voice_settings_json['clip_sound']);
+        array_map('unlink', glob("$tmp/*"));
+        rmdir($tmp);
     }
 
     public function test_editor_export_uses_the_dashboard_export_path(): void

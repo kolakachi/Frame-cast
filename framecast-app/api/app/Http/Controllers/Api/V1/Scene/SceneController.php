@@ -225,6 +225,8 @@ class SceneController extends Controller
             'voice_settings_json.voice_prompt' => ['sometimes', 'nullable', 'string', 'max:2000'],
             'voice_settings_json.language' => ['sometimes', 'string', 'max:16'],
             'voice_settings_json.volume' => ['sometimes', 'numeric', 'min:0', 'max:200'],
+            // spoken: the character on screen says the line, lip-synced (LipSyncSceneJob); narration: a voiceover.
+            'voice_settings_json.delivery' => ['sometimes', 'string', 'in:narration,spoken'],
             'caption_settings_json' => ['sometimes', 'nullable', 'array'],
             'caption_settings_json.enabled' => ['sometimes', 'boolean'],
             'caption_settings_json.style_key' => ['sometimes', 'string', 'in:impact,editorial,hacker'],
@@ -350,8 +352,19 @@ class SceneController extends Controller
             }
             $validated['caption_settings_json'] = $captions;
         }
+        // A spoken line turned back into narration shows its clip as it was made, without the synced mouth.
+        $image = (array) ($scene->image_generation_settings_json ?? []);
+        if (data_get($validated, 'voice_settings_json.delivery') === 'narration' && ! array_key_exists('visual_asset_id', $validated)
+            && ! empty($image['lipsync_output_asset_id']) && (int) $scene->visual_asset_id === (int) $image['lipsync_output_asset_id']
+            && ($source = Asset::query()->find((int) ($image['lipsync_source_asset_id'] ?? 0)))) {
+            $validated['visual_asset_id'] = $source->getKey();
+            $validated['voice_settings_json']['clip_sound'] = in_array('with_sound', (array) $source->tags, true) ? 'under' : 'off';
+        }
+
         $scene->fill($validated);
         $scene->save();
+        // Made spoken, or given a new voice or clip: the mouth is synced when the scene has both (LipSyncSceneJob).
+        rescue(fn () => \App\Jobs\LipSyncSceneJob::maybeDispatch($scene), report: false);
 
         return response()->json([
             'data' => [

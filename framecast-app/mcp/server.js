@@ -346,6 +346,7 @@ function buildServer(token, profile = 'full') {
           visual: z.string().min(3).max(2000).describe('The shot: who is in frame, the action, the setting, the camera (size, angle, lens, movement) and the light. This becomes the scene\'s picture prompt.'),
           character_id: z.number().int().optional().describe('From list_characters: the character in this shot, kept the same across shots.'),
           character_ids: z.array(z.number().int()).max(3).optional().describe('From list_characters: everyone in a two- or three-person shot. Each keeps their own face and clothes; the first leads. Use instead of character_id when more than one person is on screen.'),
+          delivery: z.enum(['spoken', 'narration']).optional().describe('spoken: the character on screen says the line, lip-synced to their voice (adds 12 credits a second; ai_video only). narration: a voiceover. Default: spoken when the shot has a character and a line, else narration. Frame spoken shots on the speaker (close-up or over-the-shoulder): the sync moves the most prominent face.'),
           voice_id: z.string().max(255).optional().describe('From list_voices: who says the line. Give each character their own voice.'),
           duration_seconds: z.number().int().min(2).max(30).optional().describe('The clip length. Default: long enough to say the line.'),
           motion: z.string().max(1000).optional().describe('ai_video only: how the shot moves (camera move and action).'),
