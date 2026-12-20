@@ -382,6 +382,8 @@ class ProjectCreationService
         $captionPresetId = $series?->default_caption_preset_id ?: $channel?->default_caption_preset_id;
         $captionDefaults = $captionPresetId ? self::captionsFromPreset((int) $captionPresetId, (int) $user->workspace_id) : null;
         $captionDefaults ??= $nicheDefaults['captions'] ?? null;
+        // Captions asked off (the API's captions: false): no scene shows any, whatever the preset.
+        if (array_key_exists('captions', $validated) && $validated['captions'] === false) $captionDefaults = ['enabled' => false];
         $visualBrief = ($validated['visual_generation_mode'] ?? null) === 'ai_video' ? [
             'animate_tier'    => $validated['animate_tier'] ?? 'quick',
             'animation_pacing' => $validated['animation_pacing'] ?? 'short',

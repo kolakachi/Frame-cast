@@ -377,6 +377,7 @@ function buildServer(token, profile = 'full') {
         languages: z.array(z.string()).min(1).max(5).optional().describe('Language codes from get_options; first is the narration language. Default en.'),
         platform_target: z.string().optional().describe('From get_options, e.g. youtube_shorts, tiktok, instagram_reels.'),
         allow_script_edit: z.boolean().optional().describe('Let WyvStudio lightly edit a provided script for pacing.'),
+        captions: z.boolean().optional().describe('Words on screen; true by default. false for a film or a video with no captions.'),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -692,7 +693,7 @@ function buildServer(token, profile = 'full') {
     'get_project',
     {
       title: 'Read a video project',
-      description: 'The full editable state of a video: revision, project settings, ordered scenes with every setting and a readiness block (script, visual, voice, animation, in-progress, errors, locked fields), hook options, and the latest export with its freshness. Read this before proposing edits; the revision must match when you apply.',
+      description: 'The full editable state of a video: revision, project settings, ordered scenes with every setting and a readiness block (script, visual, voice, animation, in-progress, errors, locked fields), hook options, warnings (a cast member whose reference picture fights the video style, such as a 3D render in a realistic film: fix the reference before making their pictures or clips), and the latest export with its freshness. Read this before proposing edits. A proposal is refused at apply only when the scenes it touches (or the whole video, for reordering and adding) really changed; renders landing elsewhere do not refuse it.',
       inputSchema: z.object({ video_id: z.number().int() }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

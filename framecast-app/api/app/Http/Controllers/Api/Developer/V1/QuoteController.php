@@ -76,6 +76,9 @@ class QuoteController extends DeveloperController
             'languages.*' => [Rule::in(LookupController::LANGUAGES)],
             'platform_target' => ['nullable', Rule::in(LookupController::PLATFORM_TARGETS)],
             'allow_script_edit' => ['nullable', 'boolean'],
+            // Words on screen (default on, as social video expects). false = none on any scene: a film, or a video
+            // captioned elsewhere (2026-12-20: a shot list had no way to say so, and every scene burned captions in).
+            'captions' => ['nullable', 'boolean'],
         ]);
 
         if (! empty($input['animate_tier']) && ! empty($input['animate_quality'])
@@ -239,6 +242,7 @@ class QuoteController extends DeveloperController
             'languages' => $input['languages'] ?? null,
             'platform_target' => $input['platform_target'] ?? null,
             'allow_script_edit' => $input['allow_script_edit'] ?? null,
+            'captions' => $input['captions'] ?? null,
             // Not a store() field: applied to the project right after create.
             'music_asset_id' => $input['music_asset_id'] ?? null,
         ], static fn (mixed $v): bool => $v !== null);

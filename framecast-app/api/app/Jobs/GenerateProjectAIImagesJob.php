@@ -330,7 +330,7 @@ class GenerateProjectAIImagesJob implements ShouldQueue
         $scene->forceFill([
             'visual_type' => 'ai_image',
             'visual_asset_id' => $asset->getKey(),
-            'visual_prompt' => $prompt,
+            'visual_prompt' => \App\Services\Generation\Image\ScenePrompt::own($scene, $prompt),
             'visual_style' => $style,
             'image_generation_settings_json' => [
                 'in_progress' => false,
@@ -474,7 +474,8 @@ class GenerateProjectAIImagesJob implements ShouldQueue
         $brief = is_array($project->visual_brief) ? $project->visual_brief : [];
 
         // Consistency card locks character appearance, lighting, and color grade.
-        $consistencyCard = trim((string) ($brief['consistency_card'] ?? ''));
+        // Not for a scene with its own cast: their sheets and descriptions say how they look (ScenePrompt::hasCast).
+        $consistencyCard = \App\Services\Generation\Image\ScenePrompt::hasCast($scene) ? '' : trim((string) ($brief['consistency_card'] ?? ''));
         $referenceStyle  = trim((string) ($brief['reference_style'] ?? ''));
 
         // The brief's per-project creative direction — palette, setting,
@@ -512,7 +513,8 @@ class GenerateProjectAIImagesJob implements ShouldQueue
             '1:1' => 'Square composition',
             default => 'Vertical-video friendly',
         };
-        $established = trim((string) $scene->visual_prompt);
+        // Without what earlier renders added around it (ScenePrompt), so a changed character is drawn as it is now.
+        $established = \App\Services\Generation\Image\ScenePrompt::own($scene, (string) $scene->visual_prompt);
         if ($established !== '') {
             return trim("{$characterChunk}{$established}{$styleClause} {$frame}, no text overlays.");
         }

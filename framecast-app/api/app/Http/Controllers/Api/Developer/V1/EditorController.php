@@ -76,6 +76,8 @@ class EditorController extends DeveloperController
             'project' => $show['project'] ?? [],
             'scenes' => $scenes,
             'hook_options' => $show['hook_options'] ?? [],
+            // Cast whose reference picture fights the video's style (a 3D render in a realistic film).
+            'warnings' => \App\Services\Generation\Image\StyleLeak::warnings($project),
             'latest_export' => $latest ? ['id' => $latest->getKey(), 'status' => $latest->status, 'aspect_ratio' => $latest->aspect_ratio, 'completed_at' => $latest->completed_at?->toIso8601String(), 'freshness' => $freshness] : null,
         ], 'meta' => []]);
     }
@@ -229,7 +231,10 @@ class EditorController extends DeveloperController
         $quote = ApiQuote::query()->create([
             'id' => ApiQuote::newId(), 'workspace_id' => (int) $user->workspace_id, 'api_key_id' => $request->attributes->get('api_key_id'),
             'created_by_user_id' => $user->getKey(),
-            'payload_json' => ['__kind' => 'edit', 'project_id' => $project->getKey(), 'revision' => $input['revision'], 'changes' => $validated],
+            // What the changes depend on, fingerprinted now: apply checks only that (scope), so a clip landing on another
+            // scene does not refuse them (2026-12-20: thirty renders refused every proposal while they ran).
+            'payload_json' => ['__kind' => 'edit', 'project_id' => $project->getKey(), 'revision' => $input['revision'], 'changes' => $validated,
+                'scope_scenes' => $scope = self::scopeOf($validated), 'scope_fingerprint' => self::fingerprint($project, $scope)],
             'credits_min' => $total, 'credits_max' => $total, 'expires_at' => now()->addMinutes(ApiQuote::TTL_MINUTES),
         ]);
         $balance = $this->credits->balance((int) $user->workspace_id);
@@ -263,7 +268,11 @@ class EditorController extends DeveloperController
         if (array_key_exists('replay', $claim)) {
             return response()->json(['data' => $f['result'] ?? ['applied' => [], 'revision' => self::revision($project)], 'meta' => []], 200);
         }
-        if ($f['revision'] !== self::revision($project)) {
+        // Changed since the proposal? Only what its changes depend on counts (scope); a proposal from before scopes
+        // existed needs the whole video unchanged.
+        $scoped = array_key_exists('scope_fingerprint', $f);
+        $fingerprint = fn () => $scoped ? self::fingerprint($project, $f['scope_scenes'] ?? null) : self::revision($project);
+        if ($scoped ? $f['scope_fingerprint'] !== $fingerprint() : $f['revision'] !== self::revision($project)) {
             $this->releaseQuote($quote);
 
             return $this->fail('revision_conflict', 'The project changed after this proposal was made. Read it again and propose again.', 409, ['current_revision' => self::revision($project)]);
@@ -274,10 +283,10 @@ class EditorController extends DeveloperController
         // up front: a dashboard or worker write that lands between two of our
         // changes stops the rest (A4). Our own change moves the fingerprint,
         // so the expectation is refreshed after each one.
-        $expected = self::revision($project);
+        $expected = $fingerprint();
         foreach ($f['changes'] as $i => $change) {
             $op = $change['op'];
-            if (self::revision($project) !== $expected) {
+            if ($fingerprint() !== $expected) {
                 $results[] = ['index' => $i, 'op' => $op, 'ok' => false, 'status' => 409, 'error' => ['code' => 'revision_conflict', 'message' => 'The project changed while this proposal was being applied. Read it again and propose the remaining changes.']];
                 $this->checkpoint($quote, $results, null);
                 break;
@@ -296,7 +305,7 @@ class EditorController extends DeveloperController
             } else {
                 $results[] = ['index' => $i, 'op' => $op, 'ok' => true, 'result' => self::trim($out)];
             }
-            $expected = self::revision($project);
+            $expected = $fingerprint();
             $this->checkpoint($quote, $results, null);
         }
         $this->checkpoint($quote, $results, null);
@@ -415,6 +424,56 @@ class EditorController extends DeveloperController
             ->map(fn ($scene) => $scene->attributesToArray())->all();
 
         return 'r_'.substr(hash('sha256', json_encode($canonical([$fresh->attributesToArray(), $scenes]), JSON_THROW_ON_ERROR)), 0, 48);
+    }
+
+    /** Render bookkeeping: progress, prediction ids, attempts, errors and times change while work runs, not what an edit
+     *  depends on. */
+    private const VOLATILE = '/(^|_)(in_progress|prediction_id|progress|refunded|cancel_requested|attempts?|last_error|regenerating|share_with|route)$|_at$/';
+
+    /**
+     * The scenes a proposal's changes depend on; null when any change depends on the whole video (adding, reordering,
+     * bulk work over every scene, hooks).
+     *
+     * @return int[]|null
+     */
+    public static function scopeOf(array $changes): ?array
+    {
+        $ids = [];
+        foreach ($changes as $c) {
+            $own = array_merge(isset($c['scene_id']) ? [$c['scene_id']] : [], (array) ($c['scene_ids'] ?? []), (array) ($c['line_scene_ids'] ?? []));
+            if ($own === [] && ($c['op'] ?? '') !== 'update_project') return null;
+            array_push($ids, ...array_map('intval', $own));
+        }
+        $ids = array_values(array_unique($ids));
+        sort($ids);
+
+        return $ids;
+    }
+
+    /** The project's settings and the given scenes (all when null), without render bookkeeping (VOLATILE). */
+    public static function fingerprint(Project $project, ?array $sceneIds): string
+    {
+        $strip = function (mixed $v) use (&$strip): mixed {
+            if (! is_array($v)) return $v;
+            $out = [];
+            foreach ($v as $k => $x) {
+                if (is_string($k) && preg_match(self::VOLATILE, $k)) continue;
+                $x = $strip($x);
+                // Empty and missing are the same: settings holding only bookkeeping were null before a render began.
+                if (is_string($k) && ($x === null || $x === [])) continue;
+                $out[$k] = $x;
+            }
+            if (! array_is_list($out)) ksort($out);
+
+            return $out;
+        };
+        // Status, the generation tracker and the history pointer move as work runs and edits are recorded, not what an
+        // edit depends on.
+        $attrs = fn ($model) => $strip(array_diff_key($model->attributesToArray(), array_flip(['status', 'generation_status_json', 'current_revision_id'])));
+        $scenes = Scene::query()->where('project_id', $project->getKey())->when($sceneIds !== null, fn ($q) => $q->whereIn('id', $sceneIds))
+            ->orderBy('scene_order')->orderBy('id')->get()->map($attrs)->all();
+
+        return 'f_'.substr(hash('sha256', json_encode([$attrs($project->fresh() ?? $project), $scenes], JSON_THROW_ON_ERROR)), 0, 48);
     }
 
     public static function wholeVideo(Project $project): bool

@@ -311,7 +311,8 @@ class GenerateAIImageJob implements ShouldQueue
             $saved = $scene->forceFill([
                 'visual_type'                    => 'ai_image',
                 'visual_asset_id'                => $asset->getKey(),
-                'visual_prompt'                  => $prompt,
+                // The scene's own prompt: the style card, descriptions and sheets are added fresh on every render.
+                'visual_prompt'                  => \App\Services\Generation\Image\ScenePrompt::own($scene, $prompt),
                 'visual_style'                   => $this->style,
                 'image_generation_settings_json' => [
                     ...$this->ugcSettings($scene),
@@ -502,7 +503,7 @@ class GenerateAIImageJob implements ShouldQueue
                     $scene->forceFill([
                         'visual_type'                    => 'ai_image',
                         'visual_asset_id'                => $asset->getKey(),
-                        'visual_prompt'                  => $safePrompt,
+                        'visual_prompt'                  => \App\Services\Generation\Image\ScenePrompt::own($scene, $safePrompt),
                         'visual_style'                   => $this->style,
                         'image_generation_settings_json' => [
                             ...$this->ugcSettings($scene),
@@ -680,7 +681,7 @@ class GenerateAIImageJob implements ShouldQueue
     private function buildPrompt(Scene $scene, bool $includeCharacterDescription = true): string
     {
         if ($this->promptOverride) {
-            return trim($this->promptOverride).$this->characterBoardSuffix($scene);
+            return \App\Services\Generation\Image\ScenePrompt::own($scene, $this->promptOverride).$this->characterBoardSuffix($scene);
         }
 
         // No explicit override: reuse the scene's ESTABLISHED prompt — the rich
@@ -688,7 +689,8 @@ class GenerateAIImageJob implements ShouldQueue
         // in visual_prompt). This is what makes a retry or a plain "Regenerate"
         // (blank prompt box) reproduce the SAME plan, instead of a thin
         // script-derived prompt that wasn't what the user set up.
-        $established = trim((string) ($scene->visual_prompt ?? ''));
+        // Without what earlier renders added around it (ScenePrompt), so a changed character is drawn as it is now.
+        $established = \App\Services\Generation\Image\ScenePrompt::own($scene, (string) ($scene->visual_prompt ?? ''));
         if ($established !== '') {
             return $established.$this->characterBoardSuffix($scene);
         }
@@ -719,7 +721,8 @@ class GenerateAIImageJob implements ShouldQueue
 
         // Consistency card locks character appearance, lighting, and color grade
         // across every scene so AI-generated images look like one cohesive video.
-        $consistencyCard = trim((string) ($brief['consistency_card'] ?? ''));
+        // Not for a scene with its own cast: their sheets and descriptions say how they look (ScenePrompt::hasCast).
+        $consistencyCard = \App\Services\Generation\Image\ScenePrompt::hasCast($scene) ? '' : trim((string) ($brief['consistency_card'] ?? ''));
 
         // Reference style from uploaded reference images takes precedence.
         $referenceStyle = trim((string) ($brief['reference_style'] ?? ''));

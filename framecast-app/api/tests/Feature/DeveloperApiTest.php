@@ -100,6 +100,28 @@ class DeveloperApiTest extends TestCase
         return [$u->fresh(), $plain];
     }
 
+    public function test_a_video_can_be_made_without_captions(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant('creator', 5000);
+        DB::table('voice_profiles')->insert(['workspace_id' => null, 'provider' => 'google', 'name' => 'Kore', 'language' => 'en', 'provider_voice_key' => 'Kore', 'status' => 'active', 'is_cloned' => false, 'created_at' => now(), 'updated_at' => now()]);
+        $body = ['scenes' => [['line' => 'The ship came in slowly.', 'visual' => 'Wide: a three-master entering harbour at dusk.']], 'visual_mode' => 'ai_images'];
+        \Illuminate\Support\Facades\Event::fake([\App\Events\GenerationProgressed::class]);
+        $ai = \Mockery::mock(\App\Services\Generation\AI\AIGenerationAdapter::class);
+        $ai->shouldNotReceive('generate');
+        $make = function (array $extra) use ($key, $body, $ai): Scene {
+            $q = $this->withToken($key)->postJson('/api/developer/v1/quotes', $body + $extra)->assertStatus(201);
+            $id = $this->create($key, $q->json('data.quote_id'), 'cap-'.json_encode($extra))->assertStatus(202)->json('data.video.id');
+            Project::query()->whereKey($id)->update(['script_text' => 'The ship came in slowly.', 'default_voice_settings_json' => json_encode(['voice_id' => 'Kore'])]);
+            app()->call([new \App\Jobs\BreakdownScenesJob($id), 'handle'], ['aiGeneration' => $ai]);
+
+            return Scene::query()->where('project_id', $id)->firstOrFail();
+        };
+
+        $this->assertSame(['enabled' => false], $make(['captions' => false])->caption_settings_json, 'asked off: no scene shows captions');
+        $this->assertNotSame(false, data_get($make([])->caption_settings_json, 'enabled'), 'on by default, as before');
+    }
+
     /** A drama showrunner's shot list (owner, 2026-12-18): each scene made as written, priced exactly. */
     public function test_a_shot_list_is_quoted_exactly_and_each_scene_is_made_as_written(): void
     {
@@ -1526,6 +1548,73 @@ class DeveloperApiTest extends TestCase
         $quote->refresh()->forceFill(['consumed_at' => now(), 'payload_json' => ['__claim_token' => 'owned', 'result' => ['done' => true]]])->save();
         $releaser->release($quote);
         $this->assertNotNull($quote->fresh()->consumed_at);
+    }
+
+    public function test_a_proposal_is_refused_only_when_what_it_touches_changed(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant();
+        [$id, [$s1, $s2]] = $this->editableVideo($key, $ws->id);
+        $propose = function (array $changes) use ($key, $id): string {
+            $revision = \App\Http\Controllers\Api\Developer\V1\EditorController::revision(Project::findOrFail($id));
+
+            return $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals", compact('revision', 'changes'))->assertStatus(201)->json('data.proposal_id');
+        };
+        $apply = fn (string $pid) => $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals/{$pid}/apply");
+        $edit = fn (string $label) => [['op' => 'update_scene', 'scene_id' => $s1, 'settings' => ['label' => $label]]];
+
+        // A clip lands on the other scene, and this scene's render ticks along: neither is what the edit depends on.
+        $pid = $propose($edit('Hook'));
+        $other = Scene::find($s2);
+        $other->forceFill(['visual_asset_id' => \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'video', 'storage_url' => 'https://b2/clip.mp4'])->id,
+            'image_generation_settings_json' => ['animation_in_progress' => false], 'updated_at' => now()->addMinute()])->save();
+        $mine = Scene::find($s1);
+        $mine->forceFill(['image_generation_settings_json' => array_merge((array) $mine->image_generation_settings_json, ['animation_in_progress' => true, 'animation_prediction_id' => 'p-1', 'animation_prediction_started_at' => now()->toIso8601String()])])->save();
+        Project::query()->whereKey($id)->update(['status' => 'exporting', 'generation_status_json' => json_encode(['animation' => 'running'])]);
+        $apply($pid)->assertOk()->assertJsonPath('data.failed', 0);
+        $this->assertSame('Hook', Scene::find($s1)->label);
+
+        // Its own scene really changed (a new picture): refused, handed back.
+        $pid = $propose($edit('Hook two'));
+        Scene::query()->whereKey($s1)->update(['visual_asset_id' => $other->visual_asset_id]);
+        $apply($pid)->assertStatus(409)->assertJsonPath('error.code', 'revision_conflict');
+        $this->assertNull(ApiQuote::query()->findOrFail($pid)->consumed_at);
+
+        // A change over the whole video (reordering) still needs every scene as it was.
+        $pid = $propose([['op' => 'reorder_scenes', 'scene_ids' => [$s2, $s1]]]);
+        Scene::query()->whereKey($s2)->update(['label' => 'touched']);
+        $apply($pid)->assertStatus(409)->assertJsonPath('error.code', 'revision_conflict');
+    }
+
+    public function test_the_project_warns_when_a_cast_reference_fights_the_video_style(): void
+    {
+        [$ws, , $key] = $this->tenant();
+        [$id, [$s1, $s2]] = $this->editableVideo($key, $ws->id);
+        config(['services.anthropic.key' => 'test-key']);
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==');
+        Http::fake([
+            'https://b2/morrel.png' => Http::response($png, 200, ['Content-Type' => 'image/png']),
+            'https://api.anthropic.com/*' => Http::response(['content' => [['type' => 'text', 'text' => '{"look": "3d_render"}']]]),
+        ]);
+        $ref = fn (string $url, array $meta = []) => \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'image', 'storage_url' => $url, 'metadata_json' => $meta])->id;
+        $morrel = \App\Models\Character::query()->create(['workspace_id' => $ws->id, 'name' => 'Morrel', 'status' => 'active', 'reference_asset_id' => $ref('https://b2/morrel.png')]);
+        $edmond = \App\Models\Character::query()->create(['workspace_id' => $ws->id, 'name' => 'Edmond', 'status' => 'active', 'reference_asset_id' => $ref('https://b2/edmond.png', ['look' => 'photo'])]);
+        Scene::query()->whereKey($s1)->update(['visual_style' => 'cinematic', 'character_id' => $edmond->id]);
+        Scene::query()->whereKey($s2)->update(['visual_style' => 'cinematic', 'character_ids' => json_encode([$morrel->id, $edmond->id])]);
+
+        $warnings = $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/project")->assertOk()->json('data.warnings');
+        $this->assertCount(1, $warnings, 'only Morrel: Edmond is already a photo');
+        $this->assertSame(['reference_style_mismatch', $morrel->id, '3d_render', 'cinematic'], [$warnings[0]['code'], $warnings[0]['character_id'], $warnings[0]['reference_look'], $warnings[0]['video_style']]);
+        $this->assertStringContainsString('photo-real reference', $warnings[0]['message']);
+        // Read once, kept on the asset: the second read asks nothing.
+        $this->assertSame('3d_render', \App\Models\Asset::find($morrel->reference_asset_id)->metadata_json['look']);
+        $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/project")->assertOk()->assertJsonCount(1, 'data.warnings');
+        Http::assertSentCount(2);
+
+        // A photo-real reference: no warning.
+        $morrel->update(['reference_asset_id' => $ref('https://b2/morrel-real.png', ['look' => 'photo'])]);
+        $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/project")->assertOk()->assertJsonCount(0, 'data.warnings');
+        $this->assertNull(\App\Services\Generation\Image\StyleLeak::parse('{"look": "claymation"}'));
     }
 
     private function applyEditorChanges(string $token, int $id, array $changes): TestResponse

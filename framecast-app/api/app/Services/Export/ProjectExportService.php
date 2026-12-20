@@ -176,7 +176,12 @@ class ProjectExportService
                 throw new RuntimeException("Scene {$scene->scene_order} is still generating. Wait before exporting.");
             }
             if (! empty($settings['last_error']) || ! empty($settings['animation_last_error']) || data_get($scene->voice_settings_json, 'last_error')) {
-                throw new RuntimeException('A scene needs attention. Open the editor to repair it before finishing the video.');
+                // Name the scene and what went wrong, so it can be found and fixed (2026-12-20: "a scene" sent people
+                // hunting through thirty).
+                [$what, $why] = ! empty($settings['animation_last_error']) ? ['its video clip', $settings['animation_last_error']]
+                    : (! empty($settings['last_error']) ? ['its image', $settings['last_error']] : ['its voice', data_get($scene->voice_settings_json, 'last_error')]);
+                $why = trim(\Illuminate\Support\Str::limit(trim((string) $why), 160));
+                throw new RuntimeException("Scene {$scene->scene_order} needs attention: {$what} failed".($why !== '' ? " ({$why})" : '').'. Open it in the editor to retry or replace it before finishing the video.');
             }
             if (trim((string) $scene->script_text) === '' && ! $scene->visual_asset_id && ! data_get($scene->caption_settings_json, 'ugc_headline.text')) {
                 throw new RuntimeException('Every scene needs script content before export.');
