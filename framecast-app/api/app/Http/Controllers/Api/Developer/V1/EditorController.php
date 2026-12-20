@@ -167,6 +167,9 @@ class EditorController extends DeveloperController
             if (! empty($c['scene_id']) && ! in_array((int) $c['scene_id'], $sceneIds, true)) {
                 return $this->fail('invalid_scene', "Change {$i} ({$op}): scene {$c['scene_id']} is not in this video.", 422, ['change' => $i]);
             }
+            if (! empty($c['line_scene_ids']) && array_diff(array_map('intval', $c['line_scene_ids']), $sceneIds)) {
+                return $this->fail('invalid_scene', "Change {$i} ({$op}): line_scene_ids include scenes not in this video.", 422, ['change' => $i]);
+            }
             if (! empty($c['scene_ids']) && array_diff(array_map('intval', $c['scene_ids']), $sceneIds)) {
                 return $this->fail('invalid_scene', "Change {$i} ({$op}): scene_ids include scenes not in this video.", 422, ['change' => $i]);
             }
@@ -193,6 +196,7 @@ class EditorController extends DeveloperController
                     'update_scene' => array_keys($c['settings']),
                     'rewrite_scene' => ['script_text'],
                     'use_narration' => $c['mode'] === 'audio_and_script' ? ['voice_settings_json', 'script_text'] : ['voice_settings_json'],
+                    'use_dialogue' => ['voice_settings_json'],
                     'regenerate_voice' => ['voice_settings_json', 'voice_profile_id'],
                     'generate_image', 'edit_image', 'swap_visual', 'animate', 'use_animation_history', 'revert_animation' => ['visual_asset_id', 'image_generation_settings_json'],
                     default => [],

@@ -163,6 +163,13 @@ class AnimateSceneJob implements ShouldQueue
             $references = $mode === 'reference' && $refIds ? Asset::query()->whereIn('id', $refIds)->get()->filter(fn ($a) => $a->storage_url)->values() : collect();
             $speakId = $this->speakAudioAssetId ?? (int) data_get($settings0, 'animation_speak_audio_asset_id', 0);
             $speakAudio = $speakId && $mode === 'reference' && $references->isNotEmpty() ? Asset::query()->find($speakId) : null;
+            // HappyWan says the voiceover itself, every voice in it (a whole exchange in one clip): the clip is made with
+            // sound, and that sound is the scene's. Its prompt already says who says what, so no single-line prompt.
+            $saysTrack = $speakAudio && \App\Services\Generation\Video\NativeSpeech::applies($this->tier);
+            if ($saysTrack) {
+                $withSound = true;
+                $native = false;
+            }
             $sourceAsset = $noFrames ? null : ($this->sourceAssetId
                 ? Asset::query()->find($this->sourceAssetId)
                 : ($scene->visual_asset_id ? Asset::query()->find($scene->visual_asset_id) : null));
@@ -242,6 +249,10 @@ class AnimateSceneJob implements ShouldQueue
                     $motion = \App\Services\Generation\Video\NativeSpeech::prompt($scene, $motion, $ourVoice !== null || $speakAudio !== null);
                     $this->stampAnimationState($scene, ['spoken_by_clip' => $ourVoice ? 'ours' : 'model']);
                 }
+                if ($saysTrack) {
+                    $motion = \App\Services\Generation\Video\NativeSpeech::trackPrompt($motion);
+                    $this->stampAnimationState($scene, ['spoken_by_clip' => 'ours']);
+                }
                 // A character's Seedance 2.5 clip goes as pencil drawings, which Seedance renders as real people instead of
                 // declining the photoreal still (SeedanceSketch, owner 2026-12-15). Without a drawing it goes the usual way.
                 $sketch = $sourceAsset && ! $endAsset && \App\Services\Generation\Video\SeedanceSketch::applies($scene, $this->tier, $mode)
@@ -302,7 +313,7 @@ class AnimateSceneJob implements ShouldQueue
                 'thumbnail_url'      => $sourceAsset?->storage_url, // reuse source still as thumb (none for a clip from words)
                 'duration_seconds'   => $result['duration_seconds'],
                 'mime_type'          => 'video/mp4',
-                'tags'               => array_values(array_filter(['ai_animated', $result['provider_key'], $this->tier, $withSound ? 'with_sound' : null, $native ? 'speaks_line' : null])),
+                'tags'               => array_values(array_filter(['ai_animated', $result['provider_key'], $this->tier, $withSound ? 'with_sound' : null, $native || ! empty($saysTrack) ? 'speaks_line' : null])),
                 'source'             => 'ai_generated',
                 'usage_count'        => 1,
                 'status'             => 'active',
@@ -332,9 +343,10 @@ class AnimateSceneJob implements ShouldQueue
             // come after every still, so a clip with sound often lands first, and treating its scene as unvoiced set it to
             // play only the clip (owner, 2026-12-19: the line went missing from the export).
             $narrated = ! empty($voice['audio_asset_id']) || trim((string) $scene->script_text) !== '';
-            if (! empty($speakAudio)) $voice['clip_sound'] = 'off';
-            // The clip says the line: its sound is the scene's sound, and our voice track stays silent under it.
-            elseif ($native) $voice['clip_sound'] = 'only';
+            // The clip says the line (or the whole voiceover, on HappyWan): its sound is the scene's sound, and our voice
+            // track stays silent under it. A Seedance clip speaking the voiceover is silent: the narration plays.
+            if (! empty($saysTrack) || $native) $voice['clip_sound'] = 'only';
+            elseif (! empty($speakAudio)) $voice['clip_sound'] = 'off';
             elseif ($withSound) $voice['clip_sound'] = $narrated ? 'under' : 'only';
             if ((! $narrated || ($voice['clip_sound'] ?? 'off') === 'only') && \Illuminate\Support\Facades\Schema::hasColumn('scenes', 'duration_seconds')) {
                 $fill['duration_seconds'] = (float) $result['duration_seconds'];

@@ -2212,6 +2212,73 @@ class DeveloperApiTest extends TestCase
         Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class, fn ($job) => $job->withSound === true);
     }
 
+    public function test_a_happywan_segment_says_the_scene_voiceover_from_character_sheets(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant('creator', 10000);
+        [$id, [$sid]] = $this->editableVideo($key, $ws->id);
+        $track = \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'audio', 'storage_url' => 'https://example.test/dialogue.mp3', 'mime_type' => 'audio/mpeg', 'duration_seconds' => 13.4]);
+        $sheet = \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'image', 'storage_url' => 'https://example.test/edmond.png', 'mime_type' => 'image/png']);
+        $scene = Scene::find($sid);
+        $scene->update(['voice_settings_json' => array_merge((array) $scene->voice_settings_json, ['audio_asset_id' => $track->id, 'custom_audio' => true, 'is_outdated' => false])]);
+        $change = ['tier' => 'happywan', 'quality' => '480p', 'image_mode' => 'reference', 'reference_asset_ids' => [$sheet->id], 'speak_voiceover' => true,
+            'motion_prompt' => str_repeat('Shot 1, 0.0-6.0 s: Morrel asks. ', 60)];
+        // Priced at the voiceover's length, not the 5 s default: 14 s at 22 per 5 s.
+        $this->assertSame(62, \App\Services\Developer\EditOperations::price('animate', Project::find($id), Scene::find($sid), $change));
+        $this->applyEditorChanges($key, $id, [['op' => 'animate', 'scene_id' => $sid] + $change])
+            ->assertOk()->assertJsonPath('data.applied.0.ok', true);
+        Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class, fn ($job) => $job->imageMode === 'reference' && $job->referenceAssetIds === [$sheet->id]
+            && $job->speakAudioAssetId === $track->id && $job->durationSeconds === 14);
+    }
+
+    public function test_a_dialogue_track_joins_scenes_lines_in_order_with_their_times(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant('creator', 10000);
+        [$id, [$s1, $s2]] = $this->editableVideo($key, $ws->id);
+        // Two real voices: a 1 s line and a 1.5 s line, each with quiet at both ends that the track trims.
+        $voice = function (float $seconds): string {
+            $f = tempnam(sys_get_temp_dir(), 'line').'.wav';
+            \Illuminate\Support\Facades\Process::run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono', '-f', 'lavfi', '-i', "sine=frequency=300:duration={$seconds}:sample_rate=24000",
+                '-filter_complex', '[0]atrim=0:0.3[a];[0]atrim=0:0.3[b];[a][1][b]concat=n=3:v=0:a=1', '-c:a', 'pcm_s16le', $f]);
+
+            return tap((string) file_get_contents($f), fn () => @unlink($f));
+        };
+        $bytes = ['https://b2/one.wav' => $voice(1.0), 'https://b2/two.wav' => $voice(1.5)];
+        foreach ([$s1 => 'https://b2/one.wav', $s2 => 'https://b2/two.wav'] as $sid => $url) {
+            $a = \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'audio', 'storage_url' => $url, 'mime_type' => 'audio/wav']);
+            Scene::find($sid)->update(['voice_settings_json' => ['audio_asset_id' => $a->id, 'voice_id' => 'Kore']]);
+        }
+        $stored = [];
+        $storage = \Mockery::mock(\App\Services\Media\StorageService::class)->makePartial();
+        $storage->shouldReceive('get')->andReturnUsing(fn ($url) => $bytes[$url] ?? null);
+        $storage->shouldReceive('put')->andReturnUsing(function ($path, $body) use (&$stored) { $stored[$path] = $body; return 'b2://'.$path; });
+        $this->app->instance(\App\Services\Media\StorageService::class, $storage);
+
+        $this->assertSame(0, \App\Services\Developer\EditOperations::price('use_dialogue', Project::find($id), Scene::find($s1), ['line_scene_ids' => [$s1, $s2]]), 'free');
+        $r = $this->applyEditorChanges($key, $id, [['op' => 'use_dialogue', 'scene_id' => $s1, 'line_scene_ids' => [$s1, $s2], 'gap_seconds' => 0.5]])
+            ->assertOk()->assertJsonPath('data.failed', 0);
+        $track = $r->json('data.applied.0.result.dialogue');
+        $this->assertEqualsWithDelta(0.5, $track['lines'][0]['start'], 0.02, 'half a second of room before the first line');
+        // Its own 0.3 s of quiet at each end trimmed to a breath (0.05 s), so 1.1 s.
+        $this->assertEqualsWithDelta(1.6, $track['lines'][0]['end'], 0.06, 'its own quiet trimmed');
+        $this->assertEqualsWithDelta(2.1, $track['lines'][1]['start'], 0.06, 'then the pause');
+        $this->assertEqualsWithDelta(3.7, $track['lines'][1]['end'], 0.1);
+        $this->assertEqualsWithDelta(4.2, $track['duration_seconds'], 0.1);
+        $this->assertSame([$s1, $s2], array_column($track['lines'], 'scene_id'));
+        $this->assertSame('Second point.', $track['lines'][1]['text']);
+        $scene = Scene::find($s1);
+        $this->assertSame($track['asset_id'], (int) $scene->voice_settings_json['audio_asset_id'], 'the track is the scene\'s voiceover');
+        $this->assertTrue((bool) $scene->voice_settings_json['custom_audio']);
+        $this->assertCount(1, $stored);
+        $this->assertStringStartsWith('RIFF', (string) reset($stored));
+
+        // A line whose voice is not made is refused, and nothing changes.
+        Scene::find($s2)->update(['voice_settings_json' => ['voice_id' => 'Kore']]);
+        $this->applyEditorChanges($key, $id, [['op' => 'use_dialogue', 'scene_id' => $s1, 'line_scene_ids' => [$s2]]])->assertOk()->assertJsonPath('data.failed', 1);
+        $this->assertSame($track['asset_id'], (int) Scene::find($s1)->voice_settings_json['audio_asset_id']);
+    }
+
     public function test_spokesperson_waits_for_current_narration(): void
     {
         [$ws, , $key] = $this->tenant();

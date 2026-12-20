@@ -55,6 +55,15 @@ final class NativeSpeech
         return in_array('speaks_line', $tags, true) || (bool) array_intersect(self::TIERS, $tags);
     }
 
+    /**
+     * The prompt of a clip that says a whole voiceover (several people, each line in its own voice): the prompt names who
+     * says what and when; the audio reference is what they say.
+     */
+    public static function trackPrompt(string $motion): string
+    {
+        return trim($motion."\n\nThe dialogue is the reference audio, word for word: each line is said on screen by the person the prompt gives it to, lips matching, while everyone else keeps their lips closed. No other speech, no narrator, no background music.");
+    }
+
     /** The clip's prompt with who says what, word for word. */
     public static function prompt(Scene $scene, string $motion, bool $withOurVoice): string
     {

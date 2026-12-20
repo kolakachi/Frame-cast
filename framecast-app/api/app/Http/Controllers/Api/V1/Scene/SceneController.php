@@ -1467,7 +1467,8 @@ class SceneController extends Controller
             'with_sound'       => ['sometimes', 'boolean'],
             // Beta: Seedance 2.5 makes the referenced person speak this scene's voiceover, lips in sync.
             'speak_voiceover'  => ['sometimes', 'boolean'],
-            'motion_prompt'    => ['sometimes', 'nullable', 'string', 'max:1000'],
+            // Long enough for a segment's shots, cut seconds and lines (a whole exchange in one clip).
+            'motion_prompt'    => ['sometimes', 'nullable', 'string', 'max:4000'],
             // Which lip-sync model renders a spokesperson clip. Ignored by the
             // other tiers, which are image-to-video and have no such choice.
             'lipsync_engine'   => ['sometimes', 'nullable', 'string',
@@ -1528,8 +1529,11 @@ class SceneController extends Controller
         $withSound = ! empty($validated['with_sound']) && \App\Services\Generation\Video\ReplicateI2VAdapter::takesSound($validated['tier']);
         $speakAudio = null;
         if (! empty($validated['speak_voiceover'])) {
-            if ($validated['tier'] !== 'seedance_25' || $imageMode !== 'reference') {
-                return $this->error('speak_needs_reference', 'Speaking the voiceover needs Seedance 2.5 and a picture of the person to follow.', 422);
+            // HappyWan says the voiceover itself, every voice in it, from the reference pictures: a whole exchange in one
+            // clip, with its cuts written in the prompt (owner, 2026-12-20, after Toonflow's segments).
+            $speaker = $validated['tier'] === 'seedance_25' || \App\Services\Generation\Video\NativeSpeech::applies($validated['tier']);
+            if (! $speaker || $imageMode !== 'reference') {
+                return $this->error('speak_needs_reference', 'Speaking the voiceover needs Seedance 2.5 or HappyWan, and pictures of the people to follow.', 422);
             }
             $speakAudio = \App\Models\Asset::query()->find((int) data_get($scene->voice_settings_json, 'audio_asset_id', 0));
             if (! $speakAudio || data_get($scene->voice_settings_json, 'is_outdated') || data_get($scene->voice_settings_json, 'regenerating')) {
@@ -1537,9 +1541,9 @@ class SceneController extends Controller
             }
             $spoken = (float) ($speakAudio->duration_seconds ?: $scene->duration_seconds ?: 0);
             if ($spoken > 30) {
-                return $this->error('voice_too_long', 'This scene\'s voiceover runs '.round($spoken).' s; Seedance 2.5 makes up to 30 s. Split the scene first.', 422);
+                return $this->error('voice_too_long', 'This scene\'s voiceover runs '.round($spoken).' s; the model makes up to 30 s. Split the scene first.', 422);
             }
-            $durationSeconds = \App\Services\Generation\Video\ReplicateI2VAdapter::lengthFor('seedance_25', max(4, $spoken));
+            $durationSeconds = \App\Services\Generation\Video\ReplicateI2VAdapter::lengthFor($validated['tier'], max(4, (int) ceil($spoken), (int) ($validated['duration_seconds'] ?? 0)));
         }
 
         // Must have a source still image to animate. On a RE-render the scene's

@@ -287,6 +287,51 @@ class SlowAnimationTest extends TestCase
         $this->assertSame('only', $scene->voice_settings_json['clip_sound']);
     }
 
+    public function test_a_happywan_segment_says_the_whole_voiceover_from_character_sheets(): void
+    {
+        Event::fake([\App\Events\GenerationProgressed::class]);
+        \Illuminate\Support\Facades\Bus::fake([\App\Jobs\TranscribeAssetJob::class, \App\Jobs\LipSyncSceneJob::class, \App\Jobs\GenerateTTSJob::class]);
+        Schema::table('scenes', function (Blueprint $t) { $t->text('script_text')->nullable(); $t->text('voice_settings_json')->nullable(); $t->float('duration_seconds')->nullable(); });
+        $calls = [];
+        $this->app->instance(I2VAdapter::class, new class($calls) implements I2VAdapter {
+            public function __construct(public array &$calls) {}
+            public function animate(string $imageUrl, string $prompt, string $tier = 'quick', int $durationSeconds = 6, array $options = []): array
+            {
+                $this->calls[] = ['image' => $imageUrl, 'prompt' => $prompt, 'seconds' => $durationSeconds, 'options' => $options];
+                return ['provider_key' => 'openrouter:video', 'model_slug' => 'alibaba/happywan', 'video_url' => 'https://openrouter.test/clip.mp4', 'duration_seconds' => 15, 'width' => null, 'height' => null];
+            }
+            public function providerKey(): string { return 'fake'; }
+            public function pollExisting(string $predictionId): ?string { return null; }
+        });
+        Http::fake(['openrouter.test/*' => Http::response('mp4-bytes')]);
+        $storage = \Mockery::mock(\App\Services\Media\StorageService::class);
+        $storage->shouldReceive('put')->andReturn('b2://clip.mp4');
+        $storage->shouldReceive('extractPath')->andReturn(null);
+        $this->app->instance(\App\Services\Media\StorageService::class, $storage);
+        [$scene, $ws] = $this->scene();
+        $track = Asset::query()->create(['asset_type' => 'audio', 'title' => 'dialogue', 'storage_url' => 'https://cdn.test/dialogue.mp3', 'mime_type' => 'audio/mpeg', 'duration_seconds' => 14]);
+        $edmond = Asset::query()->create(['asset_type' => 'image', 'title' => 'Edmond sheet', 'storage_url' => 'https://cdn.test/edmond.png', 'mime_type' => 'image/png']);
+        $morrel = Asset::query()->create(['asset_type' => 'image', 'title' => 'Morrel sheet', 'storage_url' => 'https://cdn.test/morrel.png', 'mime_type' => 'image/png']);
+        $scene->forceFill(['script_text' => 'What has happened? A great misfortune.', 'voice_settings_json' => ['audio_asset_id' => $track->id, 'custom_audio' => true], 'duration_seconds' => 14])->save();
+
+        app()->call([new AnimateSceneJob($scene->id, $scene->project_id, 'happywan', 15, 'Shot 1, 0.0-6.0 s: Morrel asks. Hard cut at 6.0 s. Shot 2: Edmond answers.', quality: '480p',
+            prechecked: true, imageMode: 'reference', referenceAssetIds: [$edmond->id, $morrel->id], speakAudioAssetId: $track->id), 'handle']);
+
+        $sent = $calls[0];
+        $this->assertSame('', $sent['image'], 'no still: made from the sheets');
+        $this->assertSame(['https://cdn.test/edmond.png', 'https://cdn.test/morrel.png'], $sent['options']['reference_image_urls']);
+        $this->assertSame('https://cdn.test/dialogue.mp3', $sent['options']['reference_audio_url'], 'the whole track is the voice reference');
+        $this->assertTrue($sent['options']['with_sound']);
+        $this->assertStringStartsWith('Shot 1, 0.0-6.0 s', $sent['prompt'], 'the cuts and who says what stay as written');
+        $this->assertStringContainsString('The dialogue is the reference audio', $sent['prompt']);
+        $this->assertStringNotContainsString('says this line on screen', $sent['prompt'], 'not the one-line prompt');
+        $scene = $scene->fresh();
+        $this->assertSame('only', $scene->voice_settings_json['clip_sound'], 'the clip says it: our track stays silent under it, never twice');
+        $this->assertEqualsWithDelta(15.0, (float) $scene->duration_seconds, 0.01);
+        $this->assertContains('speaks_line', Asset::query()->find($scene->visual_asset_id)->tags, 'never lip-synced again');
+        \Illuminate\Support\Facades\Bus::assertNotDispatched(\App\Jobs\LipSyncSceneJob::class);
+    }
+
     public function test_an_unreachable_socket_server_cannot_fail_paid_work(): void
     {
         Broadcast::shouldReceive('queue')->andThrow(new RuntimeException('Pusher error: cURL error 7: Failed to connect to reverb'));

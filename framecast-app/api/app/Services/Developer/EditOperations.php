@@ -52,11 +52,12 @@ class EditOperations
             'restyle_all' => ['scene' => false, 'family' => 'bulk', 'spends' => true, 'description' => 'Restyle eligible scenes using their own prompts. No shared prompt override.', 'inputs' => ['scene_ids' => 'int[]?', 'style' => 'visual style', 'model_key' => 'string?', 'custom_visual_style' => 'string?']],
             'animate_all' => ['scene' => false, 'family' => 'bulk', 'spends' => true, 'description' => 'Animate eligible scenes; identical source stills share one paid render except spokesperson.', 'inputs' => ['scene_ids' => 'int[]?', 'tier' => 'animation tier', 'source_asset_id' => 'int? replaces selected stills', 'quality' => 'tier option?', 'duration_seconds' => '2..30? (held to the model\'s own lengths)', 'motion_prompt' => 'string?', 'consent' => 'bool?']],
             'use_narration' => ['scene' => true, 'family' => 'narration', 'spends' => false, 'description' => 'Attach workspace audio. audio_only keeps script; audio_and_script requires completed transcription and freezes it in this proposal.', 'inputs' => ['scene_id' => 'int', 'asset_id' => 'int', 'mode' => 'audio_only|audio_and_script']],
+            'use_dialogue' => ['scene' => true, 'family' => 'narration', 'spends' => false, 'description' => 'Make this scene\'s voiceover from other scenes\' lines, in speaking order: a dialogue track, every line in its own character\'s voice, for one clip that holds a whole exchange (animate with image_mode reference and speak_voiceover on HappyWan). Free: the voices are already made. The result gives each line\'s start and end second, to write the clip\'s cuts against.', 'inputs' => ['scene_id' => 'int, the scene the track goes on', 'line_scene_ids' => 'int[] 1..12, the scenes whose lines are said, in order; each needs its voice made', 'gap_seconds' => 'number? 0..2, the pause between lines (default 0.5)']],
             'regenerate_voice' => ['scene' => true, 'family' => 'narration', 'spends' => true, 'description' => 'Re-record the scene\'s narration with its current voice and script.', 'inputs' => ['scene_id' => 'int']],
             'swap_visual' => ['scene' => true, 'family' => 'visuals', 'spends' => false, 'description' => 'Replace the visual with a library asset, or search stock by query.', 'inputs' => ['scene_id' => 'int', 'visual_asset_id' => 'int?', 'query' => 'string?', 'visual_type' => 'string?']],
             'generate_image' => ['scene' => true, 'family' => 'visuals', 'spends' => true, 'description' => 'Generate an AI still from the scene\'s visual prompt (and character, if set).', 'inputs' => ['scene_id' => 'int', 'model_key' => 'string?', 'style' => 'string?', 'prompt_override' => 'string?']],
             'edit_image' => ['scene' => true, 'family' => 'visuals', 'spends' => true, 'description' => 'Edit the scene\'s image with an instruction.', 'inputs' => ['scene_id' => 'int', 'instruction' => 'string', 'model_key' => 'string?']],
-            'animate' => ['scene' => true, 'family' => 'visuals', 'spends' => true, 'description' => 'Animate the scene\'s still into a motion clip (or a lip-synced spokesperson).', 'inputs' => ['scene_id' => 'int', 'tier' => implode('|', self::ANIMATE_TIERS), 'duration_seconds' => '2..30? (held to the model\'s own lengths)', 'motion_prompt' => 'string?', 'lipsync_engine' => 'string?', 'quality' => 'string?', 'with_sound' => 'bool? the clip makes its own sound (ambience, effects) on models that do; a spoken line on HappyWan always has it', 'consent' => 'bool?']],
+            'animate' => ['scene' => true, 'family' => 'visuals', 'spends' => true, 'description' => 'Animate the scene\'s still into a motion clip (or a lip-synced spokesperson).', 'inputs' => ['scene_id' => 'int', 'tier' => implode('|', self::ANIMATE_TIERS), 'duration_seconds' => '2..30? (held to the model\'s own lengths)', 'motion_prompt' => 'string?', 'lipsync_engine' => 'string?', 'quality' => 'string?', 'with_sound' => 'bool? the clip makes its own sound (ambience, effects) on models that do; a spoken line on HappyWan always has it', 'image_mode' => 'start|none|reference? reference = made from up to 4 pictures it keeps the people or place of (character sheets), no still', 'reference_asset_ids' => 'int[]? up to 4 workspace images, with image_mode reference', 'speak_voiceover' => 'bool? with image_mode reference on HappyWan or Seedance 2.5: the people say the scene\'s voiceover on screen, every voice in it (a whole exchange in one clip; write who says what, and the cut seconds, in motion_prompt)', 'consent' => 'bool?']],
             'cancel_animation' => ['scene' => true, 'family' => 'visuals', 'spends' => false, 'description' => 'Cancel an animation in progress.', 'inputs' => ['scene_id' => 'int']],
             'revert_animation' => ['scene' => true, 'family' => 'visuals', 'spends' => false, 'description' => 'Go back to the still.', 'inputs' => ['scene_id' => 'int']],
             'regenerate_music' => ['scene' => true, 'family' => 'music_and_sound', 'spends' => true, 'description' => 'Generate a new music bed for the scene from a mood.', 'inputs' => ['scene_id' => 'int', 'mood' => 'string', 'duration_seconds' => '3..30?']],
@@ -76,15 +77,16 @@ class EditOperations
             'add_scene' => ['after_scene_id' => ['nullable', 'integer'], 'script_text' => ['nullable', 'string', 'max:5000'], 'label' => ['nullable', 'string', 'max:120'], 'visual_type' => ['nullable', 'string', 'max:64'], 'visual_prompt' => ['nullable', 'string', 'max:2000'], 'visual_style' => ['nullable', 'string', 'max:64'], 'duration_seconds' => ['nullable', 'integer', 'min:1', 'max:120'], 'character_id' => ['nullable', 'integer'], 'character_ids' => ['nullable', 'array', 'max:3'], 'character_ids.*' => ['integer', 'distinct'], 'visual_asset_id' => ['nullable', 'integer'], 'scene_type' => ['nullable', 'string', 'max:32']],
             'duplicate_scene', 'regenerate_voice', 'cancel_animation', 'revert_animation' => ['scene_id' => $sid],
             'use_narration' => ['scene_id' => $sid, 'asset_id' => ['required', 'integer'], 'mode' => ['required', 'in:audio_only,audio_and_script']],
+            'use_dialogue' => ['scene_id' => $sid, 'line_scene_ids' => ['required', 'array', 'min:1', 'max:12'], 'line_scene_ids.*' => ['integer'], 'gap_seconds' => ['nullable', 'numeric', 'min:0', 'max:2']],
             'use_animation_history' => ['scene_id' => $sid, 'asset_id' => ['required', 'integer']],
             'rerecord_all' => ['scene_ids' => ['sometimes', 'array'], 'scene_ids.*' => ['integer', 'distinct']],
             'restyle_all' => ['scene_ids' => ['sometimes', 'array'], 'scene_ids.*' => ['integer', 'distinct'], 'style' => ['required', 'string'], 'model_key' => ['nullable', 'string'], 'custom_visual_style' => ['nullable', 'string', 'max:500']],
-            'animate_all' => array_diff_key(self::rules('animate'), ['scene_id' => true, 'lipsync_engine' => true]) + ['scene_ids' => ['sometimes', 'array'], 'scene_ids.*' => ['integer', 'distinct'], 'source_asset_id' => ['nullable', 'integer']],
+            'animate_all' => array_diff_key(self::rules('animate'), ['scene_id' => true, 'lipsync_engine' => true, 'image_mode' => true, 'reference_asset_ids' => true, 'reference_asset_ids.*' => true, 'speak_voiceover' => true]) + ['motion_prompt' => ['nullable', 'string', 'max:1000']] + ['scene_ids' => ['sometimes', 'array'], 'scene_ids.*' => ['integer', 'distinct'], 'source_asset_id' => ['nullable', 'integer']],
             'rewrite_scene' => ['scene_id' => $sid, 'mode' => ['required', 'in:'.implode(',', self::REWRITE_MODES)]],
             'swap_visual' => ['scene_id' => $sid, 'visual_asset_id' => ['nullable', 'integer'], 'query' => ['nullable', 'string', 'max:200'], 'visual_type' => ['nullable', 'string', 'max:64']],
             'generate_image' => ['scene_id' => $sid, 'style' => ['nullable', 'string', 'max:64'], 'prompt_override' => ['nullable', 'string', 'max:1000'], 'model_key' => ['nullable', 'string', 'max:40']],
             'edit_image' => ['scene_id' => $sid, 'instruction' => ['required', 'string', 'max:2000'], 'model_key' => ['nullable', 'string', 'max:40']],
-            'animate' => ['scene_id' => $sid, 'tier' => ['required', 'in:'.implode(',', self::ANIMATE_TIERS)], 'duration_seconds' => ['nullable', 'integer', 'min:2', 'max:30'], 'motion_prompt' => ['nullable', 'string', 'max:1000'], 'lipsync_engine' => ['nullable', 'string', 'max:32'], 'quality' => ['nullable', 'string', 'max:16'], 'with_sound' => ['nullable', 'boolean'], 'consent' => ['nullable', 'boolean']],
+            'animate' => ['scene_id' => $sid, 'tier' => ['required', 'in:'.implode(',', self::ANIMATE_TIERS)], 'duration_seconds' => ['nullable', 'integer', 'min:2', 'max:30'], 'motion_prompt' => ['nullable', 'string', 'max:4000'], 'lipsync_engine' => ['nullable', 'string', 'max:32'], 'quality' => ['nullable', 'string', 'max:16'], 'with_sound' => ['nullable', 'boolean'], 'image_mode' => ['nullable', 'in:start,none,reference'], 'reference_asset_ids' => ['nullable', 'array', 'max:4'], 'reference_asset_ids.*' => ['integer'], 'speak_voiceover' => ['nullable', 'boolean'], 'consent' => ['nullable', 'boolean']],
             'regenerate_music' => ['scene_id' => $sid, 'mood' => ['required', 'string', 'min:2', 'max:100'], 'duration_seconds' => ['nullable', 'integer', 'min:3', 'max:30']],
             'update_project' => ['title' => ['nullable', 'string', 'max:255'], 'aspect_ratio' => ['nullable', 'in:9:16,1:1,16:9'], 'channel_id' => ['nullable', 'integer'], 'brand_kit_id' => ['nullable', 'integer'], 'music_asset_id' => ['nullable', 'integer'], 'music_settings_json' => ['nullable', 'array']],
             'generate_hooks' => [],
@@ -105,6 +107,12 @@ class EditOperations
                 // The clip's real length on its model (HappyWan and Seedance take any second in their range, others 5 or
                 // 10): pricing it as 5 or 10 under-quoted a 7 s HappyWan clip, and the job then refused it (2026-12-19).
                 $seconds = \App\Services\Generation\Video\ReplicateI2VAdapter::lengthFor((string) $c['tier'], (int) ($c['duration_seconds'] ?? 5));
+                // A clip saying the scene's voiceover runs at least as long as it (as the editor renders it).
+                if (! empty($c['speak_voiceover'])) {
+                    $audioId = data_get($scene?->voice_settings_json, 'audio_asset_id');
+                    $spoken = (float) (($audioId ? Asset::query()->find($audioId)?->duration_seconds : null) ?: $scene?->duration_seconds ?: 0);
+                    $seconds = \App\Services\Generation\Video\ReplicateI2VAdapter::lengthFor((string) $c['tier'], max(4, (int) ceil($spoken), (int) ($c['duration_seconds'] ?? 0)));
+                }
                 if ($c['tier'] === 'spokesperson') {
                     $audioId = data_get($scene?->voice_settings_json, 'audio_asset_id');
                     $audio = $audioId ? Asset::query()->find($audioId) : null;
@@ -160,6 +168,15 @@ class EditOperations
         if (isset(BulkEdits::CONTROLLERS[$op])) return BulkEdits::execute($op, $outer, $project, $c);
         return self::run(fn () => match ($op) {
             'use_narration' => $sceneController()->update($req(['voice_settings_json' => ['audio_asset_id' => $c['asset_id'], 'custom_audio' => true]] + ($c['mode'] === 'audio_and_script' ? ['script_text' => $c['transcript_text']] : []), 'PATCH'), $sid),
+            'use_dialogue' => (function () use ($c, $project, $sceneController, $req, $sid) {
+                $track = app(\App\Services\Generation\Video\DialogueTrack::class)->build($project, array_map('intval', $c['line_scene_ids']), (float) ($c['gap_seconds'] ?? 0.5));
+                $response = $sceneController()->update($req(['voice_settings_json' => ['audio_asset_id' => $track['asset_id'], 'custom_audio' => true]], 'PATCH'), $sid);
+                if ($response->getStatusCode() >= 400) return $response;
+                $body = $response->getData(true);
+                $body['data'] = (array) ($body['data'] ?? []) + ['dialogue' => $track];
+
+                return response()->json($body, $response->getStatusCode());
+            })(),
             'update_scene' => $sceneController()->update($req($c['settings'], 'PATCH'), $sid),
             'reorder_scenes' => $sceneController()->reorder($req(['project_id' => $project->getKey(), 'scene_ids' => $c['scene_ids']], 'PATCH')),
             'add_scene' => $sceneController()->store($req(array_filter(['project_id' => $project->getKey(), 'insert_after_scene_id' => $c['after_scene_id'] ?? null] + $c, fn ($v) => $v !== null))),
@@ -171,7 +188,7 @@ class EditOperations
                 : $sceneController()->swapVisual($req(array_filter(['query' => $c['query'] ?? null, 'visual_type' => $c['visual_type'] ?? null], fn ($v) => $v !== null)), $sid, app(\App\Services\Generation\Visual\VisualProviderAdapter::class)),
             'generate_image' => $sceneController()->generateImage($req(array_filter(array_intersect_key($c, array_flip(['model_key', 'style', 'prompt_override'])), fn ($v) => $v !== null)), $sid),
             'edit_image' => $sceneController()->editImage($req(array_filter(['instruction' => $c['instruction'], 'model_key' => $c['model_key'] ?? null], fn ($v) => $v !== null)), $sid),
-            'animate' => $sceneController()->animate($req(array_filter(array_intersect_key($c, array_flip(['tier', 'duration_seconds', 'motion_prompt', 'lipsync_engine', 'quality', 'with_sound', 'consent'])), fn ($v) => $v !== null)), $sid),
+            'animate' => $sceneController()->animate($req(array_filter(array_intersect_key($c, array_flip(['tier', 'duration_seconds', 'motion_prompt', 'lipsync_engine', 'quality', 'with_sound', 'image_mode', 'reference_asset_ids', 'speak_voiceover', 'consent'])), fn ($v) => $v !== null)), $sid),
             'cancel_animation' => $sceneController()->cancelAnimation($req([]), $sid),
             'use_animation_history' => $sceneController()->useAnimationFromHistory($req(['asset_id' => $c['asset_id']]), $sid),
             'revert_animation' => $sceneController()->revertAnimation($req([]), $sid),
