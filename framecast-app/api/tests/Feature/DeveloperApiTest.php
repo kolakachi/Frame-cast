@@ -1551,6 +1551,28 @@ class DeveloperApiTest extends TestCase
         $this->assertNotNull($quote->fresh()->consumed_at);
     }
 
+    public function test_a_render_ticking_along_does_not_move_the_revision_and_clip_sound_can_mute_a_clip(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant();
+        [$id, [$s1]] = $this->editableVideo($key, $ws->id);
+        $revision = fn () => \App\Http\Controllers\Api\Developer\V1\EditorController::revision(Project::findOrFail($id));
+        $before = $revision();
+        Scene::query()->whereKey($s1)->update(['image_generation_settings_json' => json_encode(['animation_in_progress' => true, 'animation_prediction_id' => 'p-9', 'animation_started_at' => now()->toIso8601String()])]);
+        Project::query()->whereKey($id)->update(['status' => 'generating']);
+        $this->assertSame($before, $revision(), 'render bookkeeping is not an edit');
+        Scene::query()->whereKey($s1)->update(['label' => 'Changed']);
+        $this->assertNotSame($before, $revision());
+
+        // A clip that re-spoke its lines keeps its picture and plays the exact voiceover.
+        $clip = \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'video', 'mime_type' => 'video/mp4', 'storage_url' => 'https://b2/c.mp4', 'duration_seconds' => 19]);
+        Scene::query()->whereKey($s1)->update(['visual_asset_id' => $clip->id, 'voice_settings_json' => json_encode(array_merge((array) Scene::find($s1)->voice_settings_json, ['clip_sound' => 'only']))]);
+        $this->applyEditorChanges($key, $id, [['op' => 'clip_sound', 'scene_id' => $s1, 'mode' => 'off']])->assertOk()->assertJsonPath('data.failed', 0);
+        $this->assertSame('off', Scene::find($s1)->voice_settings_json['clip_sound']);
+        $schema = $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/project/schema")->assertOk();
+        $this->assertSame(30, $schema->json('data.settings_schema.animation.happywan.duration_seconds.maximum'));
+    }
+
     public function test_a_proposal_is_refused_only_when_what_it_touches_changed(): void
     {
         config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);

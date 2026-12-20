@@ -199,6 +199,7 @@ class EditorController extends DeveloperController
                     'rewrite_scene' => ['script_text'],
                     'use_narration' => $c['mode'] === 'audio_and_script' ? ['voice_settings_json', 'script_text'] : ['voice_settings_json'],
                     'use_dialogue' => ['voice_settings_json'],
+                    'clip_sound' => ['voice_settings_json'],
                     'regenerate_voice' => ['voice_settings_json', 'voice_profile_id'],
                     'generate_image', 'edit_image', 'swap_visual', 'animate', 'use_animation_history', 'revert_animation' => ['visual_asset_id', 'image_generation_settings_json'],
                     default => [],
@@ -412,18 +413,13 @@ class EditorController extends DeveloperController
 
     // ── internals ─────────────────────────────────────────────────────────
 
+    /**
+     * The video's state as an edit sees it: settings and scenes without render bookkeeping (VOLATILE), so ten renders
+     * ticking along do not refuse every proposal while they run (2026-12-20); a clip landing still moves it.
+     */
     public static function revision(Project $project): string
     {
-        $fresh = $project->fresh() ?? $project;
-        $canonical = function (mixed $value) use (&$canonical): mixed {
-            if (! is_array($value)) return $value;
-            if (! array_is_list($value)) ksort($value);
-            return array_map($canonical, $value);
-        };
-        $scenes = Scene::query()->where('project_id', $project->getKey())->orderBy('scene_order')->orderBy('id')->get()
-            ->map(fn ($scene) => $scene->attributesToArray())->all();
-
-        return 'r_'.substr(hash('sha256', json_encode($canonical([$fresh->attributesToArray(), $scenes]), JSON_THROW_ON_ERROR)), 0, 48);
+        return 'r_'.self::digest($project, null);
     }
 
     /** Render bookkeeping: progress, prediction ids, attempts, errors and times change while work runs, not what an edit
@@ -453,6 +449,11 @@ class EditorController extends DeveloperController
     /** The project's settings and the given scenes (all when null), without render bookkeeping (VOLATILE). */
     public static function fingerprint(Project $project, ?array $sceneIds): string
     {
+        return 'f_'.self::digest($project, $sceneIds);
+    }
+
+    private static function digest(Project $project, ?array $sceneIds): string
+    {
         $strip = function (mixed $v) use (&$strip): mixed {
             if (! is_array($v)) return $v;
             $out = [];
@@ -473,7 +474,7 @@ class EditorController extends DeveloperController
         $scenes = Scene::query()->where('project_id', $project->getKey())->when($sceneIds !== null, fn ($q) => $q->whereIn('id', $sceneIds))
             ->orderBy('scene_order')->orderBy('id')->get()->map($attrs)->all();
 
-        return 'f_'.substr(hash('sha256', json_encode([$attrs($project->fresh() ?? $project), $scenes], JSON_THROW_ON_ERROR)), 0, 48);
+        return substr(hash('sha256', json_encode([$attrs($project->fresh() ?? $project), $scenes], JSON_THROW_ON_ERROR)), 0, 48);
     }
 
     public static function wholeVideo(Project $project): bool

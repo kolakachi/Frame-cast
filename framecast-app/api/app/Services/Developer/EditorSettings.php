@@ -107,7 +107,13 @@ class EditorSettings
     public static function discovery(): array
     {
         $tiers = [];
-        foreach (CreditService::VIDEO_PRICING as $tier => $cfg) $tiers[$tier] = ['quality_options' => array_keys($cfg['options']), 'default_quality' => $cfg['default'], 'duration_seconds' => ['minimum' => 3, 'maximum' => 10, 'normalization' => '3–7 -> 5; 8–10 -> 10; provider may return its native duration.']];
+        // Each model's own lengths (ReplicateI2VAdapter::LENGTHS): HappyWan and Seedance 2.5 run to 30 s, others to 6-12.
+        foreach (CreditService::VIDEO_PRICING as $tier => $cfg) {
+            $l = \App\Services\Generation\Video\ReplicateI2VAdapter::LENGTHS[$tier] ?? [5, 10];
+            $tiers[$tier] = ['quality_options' => array_keys($cfg['options']), 'default_quality' => $cfg['default'], 'duration_seconds' => isset($l['min'])
+                ? ['minimum' => $l['min'], 'maximum' => $l['max'], 'normalization' => 'any whole second in the range; a request outside it is held to the nearest end.']
+                : ['allowed' => array_values($l), 'normalization' => 'a listed length is kept; otherwise up to 7 s gives '.$l[0].' s and above it '.$l[count($l) - 1].' s.']];
+        }
         $tiers['spokesperson'] = ['quality_options' => [], 'duration' => 'Actual narration asset duration, fallback scene duration then 8 seconds. Re-record stale narration first.', 'lipsync_engines' => array_keys((array) config('services.lipsync.engines', [])), 'default_engine' => config('services.lipsync.default'), 'consent' => 'Required for likeness use.'];
         return ['scene_fields' => self::sceneFields(), 'groups' => self::groups(), 'animation' => $tiers,
             'transition_rule' => ['type' => 'string|null', 'max_length' => 64, 'description' => 'The transition into the next scene, "type:seconds" (e.g. "fade:0.5"); null is a plain cut. Types: '.implode(', ', array_keys(\App\Services\Export\SceneTransitions::CATALOGUE)).'. Seconds 0.2-1.5. Ignored on the last scene.'],
