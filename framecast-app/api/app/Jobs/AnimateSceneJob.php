@@ -249,6 +249,10 @@ class AnimateSceneJob implements ShouldQueue
                     $motion = \App\Services\Generation\Video\NativeSpeech::prompt($scene, $motion, $ourVoice !== null || $speakAudio !== null);
                     $this->stampAnimationState($scene, ['spoken_by_clip' => $ourVoice ? 'ours' : 'model']);
                 }
+                // Pictures of named people: only they look like them; the boatman, sailors and crowd are other people.
+                if ($references->isNotEmpty() && ! str_contains($motion, \App\Services\Generation\Image\ScenePrompt::EXTRAS_WITH_CAST)) {
+                    $motion = rtrim($motion).' '.\App\Services\Generation\Image\ScenePrompt::EXTRAS_WITH_CAST;
+                }
                 if ($saysTrack) {
                     $motion = \App\Services\Generation\Video\NativeSpeech::trackPrompt($motion);
                     $this->stampAnimationState($scene, ['spoken_by_clip' => 'ours']);

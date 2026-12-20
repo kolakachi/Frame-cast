@@ -51,4 +51,18 @@ class ScenePromptTest extends TestCase
         $this->assertTrue(ScenePrompt::hasCast($this->scene([], ['character_ids' => [3, 4]])));
         $this->assertFalse(ScenePrompt::hasCast($this->scene()));
     }
+
+    public function test_a_card_from_another_look_loses_that_sentence_and_extras_are_their_own_people(): void
+    {
+        $card = '3D animated style. Lead character: young man with expressive blue eyes. Soft front light, muted blues and greys.';
+        $scene = $this->scene(['consistency_card' => $card], ['visual_style' => 'cinematic']);
+        $this->assertSame('Lead character: young man with expressive blue eyes. Soft front light, muted blues and greys.', ScenePrompt::card($scene), 'a 3D sentence has no place in a realistic film');
+        $this->assertSame($card, ScenePrompt::card($this->scene(['consistency_card' => $card], ['visual_style' => '3d_animated'])));
+
+        // The boatman in Morrel's shot is someone else, and the added sentence is never saved as the scene's own.
+        $cast = $this->scene([], ['character_ids' => [169, 168]]);
+        $this->assertSame(' '.ScenePrompt::EXTRAS_WITH_CAST, ScenePrompt::extras($cast));
+        $this->assertSame('Morrel waves to a boatman in a skiff.', ScenePrompt::own($cast, 'Morrel waves to a boatman in a skiff. '.ScenePrompt::EXTRAS_WITH_CAST));
+        $this->assertSame('', ScenePrompt::extras($this->scene()), 'a video without named characters adds nothing');
+    }
 }

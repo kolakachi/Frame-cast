@@ -475,7 +475,7 @@ class GenerateProjectAIImagesJob implements ShouldQueue
 
         // Consistency card locks character appearance, lighting, and color grade.
         // Not for a scene with its own cast: their sheets and descriptions say how they look (ScenePrompt::hasCast).
-        $consistencyCard = \App\Services\Generation\Image\ScenePrompt::hasCast($scene) ? '' : trim((string) ($brief['consistency_card'] ?? ''));
+        $consistencyCard = \App\Services\Generation\Image\ScenePrompt::hasCast($scene) ? '' : \App\Services\Generation\Image\ScenePrompt::card($scene);
         $referenceStyle  = trim((string) ($brief['reference_style'] ?? ''));
 
         // The brief's per-project creative direction — palette, setting,
@@ -516,10 +516,10 @@ class GenerateProjectAIImagesJob implements ShouldQueue
         // Without what earlier renders added around it (ScenePrompt), so a changed character is drawn as it is now.
         $established = \App\Services\Generation\Image\ScenePrompt::own($scene, (string) $scene->visual_prompt);
         if ($established !== '') {
-            return trim("{$characterChunk}{$established}{$styleClause} {$frame}, no text overlays.");
+            return trim("{$characterChunk}{$established}{$styleClause} {$frame}, no text overlays.").\App\Services\Generation\Image\ScenePrompt::extras($scene);
         }
 
-        return trim("{$characterChunk}A distinct {$style} scene depicting: {$sceneText} ({$label}, {$tone} tone).{$styleClause} Context: {$context}. {$frame}, visually specific, different composition from other scenes in this video, no text overlays.");
+        return trim("{$characterChunk}A distinct {$style} scene depicting: {$sceneText} ({$label}, {$tone} tone).{$styleClause} Context: {$context}. {$frame}, visually specific, different composition from other scenes in this video, no text overlays.").\App\Services\Generation\Image\ScenePrompt::extras($scene);
     }
 
     private function storeImage(string|null $url, Project $project, string|null $b64 = null): string

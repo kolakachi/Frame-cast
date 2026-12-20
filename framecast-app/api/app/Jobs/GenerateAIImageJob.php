@@ -722,7 +722,7 @@ class GenerateAIImageJob implements ShouldQueue
         // Consistency card locks character appearance, lighting, and color grade
         // across every scene so AI-generated images look like one cohesive video.
         // Not for a scene with its own cast: their sheets and descriptions say how they look (ScenePrompt::hasCast).
-        $consistencyCard = \App\Services\Generation\Image\ScenePrompt::hasCast($scene) ? '' : trim((string) ($brief['consistency_card'] ?? ''));
+        $consistencyCard = \App\Services\Generation\Image\ScenePrompt::hasCast($scene) ? '' : \App\Services\Generation\Image\ScenePrompt::card($scene);
 
         // Reference style from uploaded reference images takes precedence.
         $referenceStyle = trim((string) ($brief['reference_style'] ?? ''));
@@ -781,18 +781,23 @@ class GenerateAIImageJob implements ShouldQueue
             if (! empty($lines)) {
                 return ' This scene features multiple named characters; each must look'
                     .' EXACTLY as described, no variation in face, outfit or hair: '
-                    .implode('; ', $lines).'.';
+                    .implode('; ', $lines).'.'
+                    .\App\Services\Generation\Image\ScenePrompt::extras($scene);
             }
         }
 
+        // Everyone who is not the scene's named cast gets their own face (the boatman is not Morrel).
+        $extras = \App\Services\Generation\Image\ScenePrompt::extras($scene);
+        // The project's one-subject sheet is for a video without named characters; with them, their references say how
+        // each looks, and the sheet would put its subject's face on every extra.
         $board = $scene->project?->character_board_json;
         $sheet = is_array($board) ? trim((string) ($board['sheet'] ?? '')) : '';
-        if ($sheet === '') {
-            return '';
+        if ($sheet === '' || ($scene->project && \App\Services\Generation\Image\ScenePrompt::projectHasCast($scene->project))) {
+            return $extras;
         }
 
         return ' If a person appears in this scene, they must look EXACTLY like this'
-            .' — same outfit, hair and accessories, no variations: '.$sheet;
+            .' — same outfit, hair and accessories, no variations: '.$sheet.$extras;
     }
 
     private function storeImage(string|null $url, Scene $scene, string|null $b64 = null): string

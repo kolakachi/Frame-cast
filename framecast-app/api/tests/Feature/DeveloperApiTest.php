@@ -8,6 +8,7 @@ use App\Models\ApiKey;
 use App\Models\ApiQuote;
 use App\Models\AuthSession;
 use App\Models\Project;
+use App\Services\Generation\Image\ScenePrompt;
 use App\Models\ScheduledPost;
 use App\Models\Scene;
 use App\Models\User;
@@ -1615,6 +1616,30 @@ class DeveloperApiTest extends TestCase
         $morrel->update(['reference_asset_id' => $ref('https://b2/morrel-real.png', ['look' => 'photo'])]);
         $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/project")->assertOk()->assertJsonCount(0, 'data.warnings');
         $this->assertNull(\App\Services\Generation\Image\StyleLeak::parse('{"look": "claymation"}'));
+    }
+
+    public function test_once_a_video_has_named_characters_its_extras_stop_borrowing_their_faces(): void
+    {
+        [$ws, , $key] = $this->tenant();
+        [$id, [$s1, $s2]] = $this->editableVideo($key, $ws->id);
+        $card = '3D animated style. Lead character: young man, 19, tousled dark brown hair, blue eyes. Soft front light, muted blues.';
+        Project::query()->whereKey($id)->update(['visual_brief' => json_encode(['consistency_card' => $card]), 'character_board_json' => json_encode(['sheet' => 'young man, 19, navy jacket'])]);
+        Scene::query()->whereKey([$s1, $s2])->update(['visual_style' => 'cinematic']);
+        $crowd = Scene::find($s2)->load('project');
+        $suffix = fn (Scene $s) => (new \ReflectionMethod(\App\Jobs\GenerateAIImageJob::class, 'characterBoardSuffix'))
+            ->invoke((new \ReflectionClass(\App\Jobs\GenerateAIImageJob::class))->newInstanceWithoutConstructor(), $s);
+
+        // No named characters yet: the one-subject card and sheet still lock the look (minus the 3D sentence).
+        $this->assertStringContainsString('Lead character', ScenePrompt::card($crowd));
+        $this->assertStringContainsString('must look EXACTLY like this', $suffix($crowd));
+
+        // Morrel joins scene 1: the crowd in scene 2 are extras, not the old lead, and Morrel's boatman is someone else.
+        $morrel = \App\Models\Character::query()->create(['workspace_id' => $ws->id, 'name' => 'Morrel', 'status' => 'active']);
+        Scene::query()->whereKey($s1)->update(['character_id' => $morrel->id]);
+        $crowd = Scene::find($s2)->load('project');
+        $this->assertSame('Soft front light, muted blues.', ScenePrompt::card($crowd));
+        $this->assertSame(' '.ScenePrompt::EXTRAS_ONLY, $suffix($crowd));
+        $this->assertSame(' '.ScenePrompt::EXTRAS_WITH_CAST, $suffix(Scene::find($s1)->load('project')));
     }
 
     private function applyEditorChanges(string $token, int $id, array $changes): TestResponse
