@@ -12,6 +12,7 @@ use App\Services\CreditService;
 use App\Services\Developer\EditOperations;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
@@ -134,8 +135,9 @@ class EditorController extends DeveloperController
             'changes' => ['required', 'array', 'min:1', 'max:30'],
             'changes.*.op' => ['required', 'in:'.implode(',', array_keys(EditOperations::catalogue()))],
         ]);
-        if ($input['revision'] !== self::revision($project)) {
-            return $this->fail('revision_conflict', 'The project changed since you read it. Read it again and propose against the current revision.', 409, ['current_revision' => self::revision($project)]);
+        if ($input['revision'] !== ($current = self::revision($project))
+            && ! self::unchangedFor($project, $input['revision'], self::scopeOf((array) $request->input('changes')))) {
+            return $this->fail('revision_conflict', 'The project changed since you read it. Read it again and propose against the current revision.', 409, ['current_revision' => $current]);
         }
         $whole = self::wholeVideo($project);
         $sceneIds = Scene::query()->where('project_id', $project->getKey())->pluck('id')->map(fn ($i) => (int) $i)->all();
@@ -419,12 +421,41 @@ class EditorController extends DeveloperController
      */
     public static function revision(Project $project): string
     {
-        return 'r_'.self::digest($project, null);
+        $parts = self::parts($project, null);
+        $revision = 'r_'.self::hashParts($parts);
+        // Remembered so a proposal made against this revision later can be checked against only what it touches.
+        Cache::put(self::revisionKey($project, $revision), $parts, now()->addHours(6));
+
+        return $revision;
+    }
+
+    /**
+     * Whether what the changes touch (the project's settings and their scenes) is the same now as at the given revision:
+     * a render starting or a clip landing on another scene does not refuse a proposal (2026-12-21: starting one scene's
+     * render refused the next scene's proposal). Changes that depend on the whole video (scope null) need the revision.
+     */
+    public static function unchangedFor(Project $project, string $revision, ?array $scope): bool
+    {
+        if ($scope === null) return false;
+        $then = Cache::get(self::revisionKey($project, $revision));
+        if (! is_array($then)) return false;
+        $now = self::parts($project, null);
+        if ($then['p'] !== $now['p']) return false;
+        foreach ($scope as $id) {
+            if (! isset($now['s'][$id]) || ($then['s'][$id] ?? null) !== $now['s'][$id]) return false;
+        }
+
+        return true;
+    }
+
+    private static function revisionKey(Project $project, string $revision): string
+    {
+        return 'editor:revision:'.$project->getKey().':'.$revision;
     }
 
     /** Render bookkeeping: progress, prediction ids, attempts, errors and times change while work runs, not what an edit
      *  depends on. */
-    private const VOLATILE = '/(^|_)(in_progress|prediction_id|progress|refunded|cancel_requested|attempts?|last_error|regenerating|share_with|route)$|_at$/';
+    private const VOLATILE = '/(^|_)(in_progress|prediction_id|progress|refunded|cancel_requested|attempts?|last_error|regenerating|share_with|route|running_since|still_rendering|token)$|_at$/';
 
     /**
      * The scenes a proposal's changes depend on; null when any change depends on the whole video (adding, reordering,
@@ -454,6 +485,25 @@ class EditorController extends DeveloperController
 
     private static function digest(Project $project, ?array $sceneIds): string
     {
+        return self::hashParts(self::parts($project, $sceneIds));
+    }
+
+    /** @param array{p: string, s: array<int, string>} $parts */
+    private static function hashParts(array $parts): string
+    {
+        // Scene order is kept (the list of [id, hash] pairs), so reordering moves the digest.
+        $pairs = array_map(fn ($id, $h) => [$id, $h], array_keys($parts['s']), array_values($parts['s']));
+
+        return substr(hash('sha256', json_encode([$parts['p'], $pairs], JSON_THROW_ON_ERROR)), 0, 48);
+    }
+
+    /**
+     * The project's settings and each scene, hashed apart, without render bookkeeping (VOLATILE).
+     *
+     * @return array{p: string, s: array<int, string>}
+     */
+    private static function parts(Project $project, ?array $sceneIds): array
+    {
         $strip = function (mixed $v) use (&$strip): mixed {
             if (! is_array($v)) return $v;
             $out = [];
@@ -471,10 +521,14 @@ class EditorController extends DeveloperController
         // Status, the generation tracker and the history pointer move as work runs and edits are recorded, not what an
         // edit depends on.
         $attrs = fn ($model) => $strip(array_diff_key($model->attributesToArray(), array_flip(['status', 'generation_status_json', 'current_revision_id'])));
-        $scenes = Scene::query()->where('project_id', $project->getKey())->when($sceneIds !== null, fn ($q) => $q->whereIn('id', $sceneIds))
-            ->orderBy('scene_order')->orderBy('id')->get()->map($attrs)->all();
+        $hash = fn ($model) => hash('sha256', json_encode($attrs($model), JSON_THROW_ON_ERROR));
+        $scenes = [];
+        foreach (Scene::query()->where('project_id', $project->getKey())->when($sceneIds !== null, fn ($q) => $q->whereIn('id', $sceneIds))
+            ->orderBy('scene_order')->orderBy('id')->get() as $scene) {
+            $scenes[(int) $scene->getKey()] = $hash($scene);
+        }
 
-        return substr(hash('sha256', json_encode([$attrs($project->fresh() ?? $project), $scenes], JSON_THROW_ON_ERROR)), 0, 48);
+        return ['p' => $hash($project->fresh() ?? $project), 's' => $scenes];
     }
 
     public static function wholeVideo(Project $project): bool

@@ -1573,6 +1573,29 @@ class DeveloperApiTest extends TestCase
         $this->assertSame(30, $schema->json('data.settings_schema.animation.happywan.duration_seconds.maximum'));
     }
 
+    public function test_a_proposal_on_an_older_revision_goes_through_when_only_other_scenes_moved(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant();
+        [$id, [$s1, $s2]] = $this->editableVideo($key, $ws->id);
+        $read = $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/project")->assertOk()->json('data.revision');
+        $propose = fn (array $changes) => $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals", ['revision' => $read, 'changes' => $changes]);
+        $label = fn (int $scene, string $text) => [['op' => 'update_scene', 'scene_id' => $scene, 'settings' => ['label' => $text]]];
+
+        // A render starting on scene 2 (its job marks itself running) and a clip landing on it: scene 1 is untouched.
+        $other = Scene::find($s2);
+        $other->forceFill(['visual_asset_id' => \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'video', 'storage_url' => 'https://b2/clip2.mp4'])->id,
+            'image_generation_settings_json' => ['animation_in_progress' => true, 'generation_token' => 'tok-2', 'animation_running_since' => now()->toIso8601String(), 'animation_still_rendering' => true]])->save();
+        $propose($label($s1, 'Opening'))->assertStatus(201);
+
+        // The scene the proposal touches changed, a change spans the whole video, or the revision was never read: refused.
+        $propose($label($s2, 'Clip'))->assertStatus(409)->assertJsonPath('error.code', 'revision_conflict');
+        $propose([['op' => 'reorder_scenes', 'scene_ids' => [$s2, $s1]]])->assertStatus(409);
+        $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals", ['revision' => 'r_unknown', 'changes' => $label($s1, 'X')])->assertStatus(409);
+        Scene::query()->whereKey($s1)->update(['label' => 'Edited elsewhere']);
+        $propose($label($s1, 'Opening'))->assertStatus(409);
+    }
+
     public function test_a_proposal_is_refused_only_when_what_it_touches_changed(): void
     {
         config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
