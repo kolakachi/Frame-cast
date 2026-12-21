@@ -92,7 +92,7 @@ class EditorController extends DeveloperController
         $whole = self::wholeVideo($project);
         $ops = [];
         foreach (EditOperations::catalogue() as $name => $meta) {
-            $available = ! ($whole && $meta['scene']) && ! ($whole && in_array($name, ['reorder_scenes', 'add_scene', 'rerecord_all', 'restyle_all', 'animate_all'], true));
+            $available = ! ($whole && $meta['scene']) && ! ($whole && in_array($name, ['reorder_scenes', 'add_scene', 'add_segments', 'rerecord_all', 'restyle_all', 'animate_all'], true));
             $ops[] = $meta + ['name' => $name, 'available' => $available, 'reason' => $available ? null : 'This take is a single generated video; its scenes cannot be edited. Revise it in its creation flow.'];
         }
         $ws = (int) $project->workspace_id;
@@ -122,6 +122,68 @@ class EditorController extends DeveloperController
         ], 'meta' => []]);
     }
 
+    /**
+     * Start planning a scene's segments (SegmentPlanner): free, a few a minute. The plan is ready in a minute or two;
+     * read it with segmentPlan. Nothing is made until add_segments is proposed and applied.
+     */
+    public function planSegments(Request $request, int $videoId): JsonResponse
+    {
+        $project = $this->find($request, $videoId);
+        if (! $project) return $this->fail('not_found', 'Video not found.', 404);
+        if (self::wholeVideo($project)) return $this->fail('whole_video_edit_unsupported', 'This take is a single generated video; scenes cannot be added.', 422);
+        $input = $this->validated($request, [
+            'script' => ['required', 'string', 'min:20', 'max:12000'],
+            'cast' => ['nullable', 'array', 'max:8'],
+            'cast.*.character_id' => ['required', 'integer'],
+            'cast.*.voice_sample_asset_id' => ['nullable', 'integer'],
+            'extras' => ['nullable', 'array', 'max:4'],
+            'extras.*.key' => ['required', 'string', 'max:40'],
+            'extras.*.asset_id' => ['required', 'integer'],
+            'extras.*.text' => ['required', 'string', 'max:300'],
+            'extras.*.kind' => ['nullable', 'in:group,place'],
+            'look' => ['required', 'string', 'max:400'],
+            'place' => ['nullable', 'string', 'max:600'],
+            'light' => ['nullable', 'string', 'max:300'],
+            'sound' => ['nullable', 'string', 'max:300'],
+            'quality' => ['nullable', 'in:'.implode(',', array_keys(CreditService::VIDEO_PRICING[\App\Services\Developer\SegmentPlanner::TIER]['options'] ?? ['480p' => 1]))],
+            'narrator_voice_id' => ['nullable', 'string', 'max:150'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+            'revise_plan_id' => ['nullable', 'string', 'max:40'],
+        ]);
+        try {
+            app(\App\Services\Developer\SegmentPlanner::class)->validate($project, $input);
+        } catch (\InvalidArgumentException $e) {
+            return $this->fail('validation_failed', $e->getMessage(), 422);
+        }
+        $limit = 'segment-plans:'.$project->workspace_id;
+        if (\Illuminate\Support\Facades\RateLimiter::tooManyAttempts($limit, 20)) {
+            return $this->fail('rate_limited', 'Too many plans this hour; try again in '.\Illuminate\Support\Facades\RateLimiter::availableIn($limit).' s.', 429);
+        }
+        \Illuminate\Support\Facades\RateLimiter::hit($limit, 3600);
+        $planId = \App\Services\Developer\SegmentPlanner::start($project, $input);
+
+        return response()->json(['data' => ['plan_id' => $planId, 'status' => 'planning', 'next' => 'Read it with get_segment_plan in a minute or two.'], 'meta' => []], 202);
+    }
+
+    public function segmentPlan(Request $request, int $videoId, string $planId): JsonResponse
+    {
+        $project = $this->find($request, $videoId);
+        if (! $project) return $this->fail('not_found', 'Video not found.', 404);
+        $plan = \App\Services\Developer\SegmentPlanner::find((int) $project->workspace_id, $planId);
+        if (! $plan || (int) $plan['project_id'] !== (int) $project->getKey()) return $this->fail('plan_not_found', 'No such segment plan for this video (plans are kept a day).', 404);
+        if (($plan['status'] ?? '') === 'ready') {
+            // Prices as they are now.
+            foreach ($plan['segments'] as &$s) $s['credits'] = \App\Services\Developer\SegmentPlanner::segmentPrice($s, (string) $plan['quality'], $plan['narrator_voice_id'] ?? null);
+            unset($s);
+            $plan['credits'] = array_sum(array_column($plan['segments'], 'credits'));
+            $plan['next'] = $plan['line_fit']['ok']
+                ? 'Show the user the segments, warnings and credits; on their yes, propose_edits with {op: "add_segments", plan_id} and apply it.'
+                : 'The plan fails its line-fit check: plan_segments again with revise_plan_id and notes that fix the issues.';
+        }
+
+        return response()->json(['data' => $plan, 'meta' => []]);
+    }
+
     public function propose(Request $request, int $videoId): JsonResponse
     {
         /** @var User $user */
@@ -149,7 +211,7 @@ class EditorController extends DeveloperController
         foreach ((array) $request->input('changes') as $i => $change) {
             $op = $change['op'];
             $meta = EditOperations::catalogue()[$op];
-            if ($whole && ($meta['scene'] || in_array($op, ['reorder_scenes', 'add_scene', 'rerecord_all', 'restyle_all', 'animate_all'], true))) {
+            if ($whole && ($meta['scene'] || in_array($op, ['reorder_scenes', 'add_scene', 'add_segments', 'rerecord_all', 'restyle_all', 'animate_all'], true))) {
                 return $this->fail('whole_video_edit_unsupported', "Change {$i} ({$op}): this take is a single generated video; scenes cannot be edited.", 422, ['change' => $i]);
             }
             $allowed = array_unique(array_map(fn ($key) => explode('.', $key)[0], array_keys(EditOperations::rules($op))));
@@ -166,6 +228,11 @@ class EditorController extends DeveloperController
                     if ($audio->transcription_status !== 'completed' || trim((string) $audio->transcript_text) === '') return $this->fail('transcription_not_ready', 'Wait for a completed, nonempty transcript or choose audio_only.', 422);
                     $c['transcript_text'] = $audio->transcript_text;
                 }
+            }
+            if ($op === 'add_segments') {
+                $plan = \App\Services\Developer\SegmentPlanner::find((int) $project->workspace_id, (string) $c['plan_id']);
+                if (! $plan || (int) $plan['project_id'] !== (int) $project->getKey() || ($plan['status'] ?? '') !== 'ready') return $this->fail('plan_not_found', "Change {$i}: this segment plan is not ready, has expired or belongs to another video. Read it with get_segment_plan, or plan again.", 404, ['change' => $i]);
+                if (! $plan['line_fit']['ok']) return $this->fail('line_fit_failed', "Change {$i}: the plan fails its line-fit check; plan again with notes that fix these.", 422, ['change' => $i, 'issues' => $plan['line_fit']['issues']]);
             }
             if ($op === 'swap_visual' && ! empty($c['visual_asset_id']) && ! empty($c['query'])) return $this->fail('validation_failed', 'Choose a library asset or a stock query, not both.', 422);
             if (! empty($c['scene_id']) && ! in_array((int) $c['scene_id'], $sceneIds, true)) {
@@ -468,7 +535,8 @@ class EditorController extends DeveloperController
         $ids = [];
         foreach ($changes as $c) {
             $own = array_merge(isset($c['scene_id']) ? [$c['scene_id']] : [], (array) ($c['scene_ids'] ?? []), (array) ($c['line_scene_ids'] ?? []));
-            if ($own === [] && ($c['op'] ?? '') !== 'update_project') return null;
+            // Project settings, and new segments added after the rest, depend on no scene.
+            if ($own === [] && ! in_array($c['op'] ?? '', ['update_project', 'add_segments'], true)) return null;
             array_push($ids, ...array_map('intval', $own));
         }
         $ids = array_values(array_unique($ids));

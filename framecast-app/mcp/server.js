@@ -85,7 +85,7 @@ Publishing
 // The ChatGPT directory app connects to /mcp/app (owner, 2026-10-18, after OpenAI's review). It leaves out the tools
 // that run a list of operations behind one call (the Classic scene editor's proposals and the in-app assistant's
 // plans): the directory wants every action as its own tool. /mcp keeps the full set for custom connectors and Claude.
-const APP_EXCLUDED = new Set(['get_project_schema', 'propose_edits', 'apply_edits', 'ask_wyvstudio_assistant', 'apply_assistant_plan'])
+const APP_EXCLUDED = new Set(['get_project_schema', 'propose_edits', 'apply_edits', 'plan_segments', 'get_segment_plan', 'ask_wyvstudio_assistant', 'apply_assistant_plan'])
 
 // Scoped to what the user asks WyvStudio for; no broad triggers (OpenAI's review asked for the instructions again).
 const APP_INSTRUCTIONS = `WyvStudio makes short branded videos and video ads in the user's own WyvStudio workspace.
@@ -713,7 +713,7 @@ function buildServer(token, profile = 'full') {
     'propose_edits',
     {
       title: 'Propose edits',
-      description: 'Validate a list of changes against the project\'s current revision and price the ones that spend credits (regenerate_voice, generate_image, edit_image, animate, regenerate_music). Returns a proposal_id (10 minutes), each change with its max credits, and the total. Nothing is applied. Show the user the changes and the total; apply_edits needs the proposal_id. Ops: update_scene {scene_id, settings}, reorder_scenes {scene_ids}, add_scene {...}, duplicate_scene, rewrite_scene {scene_id, mode}, regenerate_voice, swap_visual {scene_id, visual_asset_id|query}, generate_image {scene_id, model_key?, style?, prompt_override?}, edit_image {scene_id, instruction}, animate {scene_id, tier, quality?, duration_seconds?, motion_prompt?, with_sound? (the clip makes its own ambience and effects on HappyWan, Veo, Seedance 2.5), image_mode? (reference: made from reference_asset_ids, character or place sheets, up to 9 on HappyWan and 4 on other models, with no still), reference_asset_ids?, speak_voiceover? (with image_mode reference on HappyWan: the people say the scene voiceover on screen, every voice in it, so one clip holds a whole exchange; give who says what and the cut seconds in motion_prompt, up to 4000 characters), voice_sample_asset_id? (an uploaded or voiced audio asset, 5 to 15 s of one speaker voice, with image_mode reference on HappyWan: the people say the lines written in motion_prompt in that voice; reuse the same sample in every take to keep a character voice steady; not with speak_voiceover), voice_sample_asset_ids? (2 to 4 samples for several speakers, in the order motion_prompt names them: audio 1 = the first speaker named)}, cancel_animation, revert_animation, regenerate_music {scene_id, mood}, update_project {...}, generate_hooks, use_animation_history {scene_id, asset_id}, use_dialogue {scene_id, line_scene_ids (in speaking order), gap_seconds?} (free: joins the voiced lines of those scenes into this scene voiceover and returns the start and end second of each line), clip_sound {scene_id, mode: off|under|only} (what a video scene plays: off = the voiceover only with the clip muted, under = the clip sound quietly under it, only = the clip sound instead; off keeps a clip picture with the exact voiceover when the clip re-spoke the lines), rerecord_all {scene_ids?}, restyle_all {style, scene_ids?, model_key?, custom_visual_style?}, animate_all {tier, scene_ids?, source_asset_id?, quality?, duration_seconds?, motion_prompt?, consent?}. Bulk actions must be proposed alone; preview includes eligibility, skips, per-scene costs and sharing. rewrite_scene is DIRECT APPLY after approval, not a preview. For reviewed text use update_scene.script_text. Image overrides configure a render that saves its prompt/style/model on success. Consult get_project_schema before configuring settings.',
+      description: 'Validate a list of changes against the project\'s current revision and price the ones that spend credits (regenerate_voice, generate_image, edit_image, animate, regenerate_music). Returns a proposal_id (10 minutes), each change with its max credits, and the total. Nothing is applied. Show the user the changes and the total; apply_edits needs the proposal_id. Ops: update_scene {scene_id, settings}, reorder_scenes {scene_ids}, add_scene {...}, duplicate_scene, rewrite_scene {scene_id, mode}, regenerate_voice, swap_visual {scene_id, visual_asset_id|query}, generate_image {scene_id, model_key?, style?, prompt_override?}, edit_image {scene_id, instruction}, animate {scene_id, tier, quality?, duration_seconds?, motion_prompt?, with_sound? (the clip makes its own ambience and effects on HappyWan, Veo, Seedance 2.5), image_mode? (reference: made from reference_asset_ids, character or place sheets, up to 9 on HappyWan and 4 on other models, with no still), reference_asset_ids?, speak_voiceover? (with image_mode reference on HappyWan: the people say the scene voiceover on screen, every voice in it, so one clip holds a whole exchange; give who says what and the cut seconds in motion_prompt, up to 4000 characters), voice_sample_asset_id? (an uploaded or voiced audio asset, 5 to 15 s of one speaker voice, with image_mode reference on HappyWan: the people say the lines written in motion_prompt in that voice; reuse the same sample in every take to keep a character voice steady; not with speak_voiceover), voice_sample_asset_ids? (2 to 4 samples for several speakers, in the order motion_prompt names them: audio 1 = the first speaker named)}, cancel_animation, revert_animation, regenerate_music {scene_id, mood}, update_project {...}, generate_hooks, use_animation_history {scene_id, asset_id}, use_dialogue {scene_id, line_scene_ids (in speaking order), gap_seconds?} (free: joins the voiced lines of those scenes into this scene voiceover and returns the start and end second of each line), clip_sound {scene_id, mode: off|under|only} (what a video scene plays: off = the voiceover only with the clip muted, under = the clip sound quietly under it, only = the clip sound instead; off keeps a clip picture with the exact voiceover when the clip re-spoke the lines), add_segments {plan_id, after_scene_id?} (makes a ready plan_segments plan into scenes, one per segment, each animated on HappyWan with its planned prompt, pictures and voice samples; priced as the plan; propose it alone), rerecord_all {scene_ids?}, restyle_all {style, scene_ids?, model_key?, custom_visual_style?}, animate_all {tier, scene_ids?, source_asset_id?, quality?, duration_seconds?, motion_prompt?, consent?}. Bulk actions must be proposed alone; preview includes eligibility, skips, per-scene costs and sharing. rewrite_scene is DIRECT APPLY after approval, not a preview. For reviewed text use update_scene.script_text. Image overrides configure a render that saves its prompt/style/model on success. Consult get_project_schema before configuring settings.',
       inputSchema: z.object({
         video_id: z.number().int(),
         revision: z.string().describe('From get_project.'),
@@ -722,6 +722,47 @@ function buildServer(token, profile = 'full') {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     async ({ video_id, ...rest }) => call(token, 'POST', `/videos/${video_id}/proposals`, rest, 'propose_edits'),
+  )
+  server.registerTool(
+    'plan_segments',
+    {
+      title: 'Plan a film scene as segments',
+      description: 'Turn a scene script (a screenplay page, a few lines of dialogue and action) into HappyWan segments the way film makers write them: as few clips as possible (up to 30 s each), cut only where an action lands or a reply finishes, each clip with its shots at exact seconds, who stands where at 0 s, who says what in which time window, and the same cast, place, look, light and sound text word for word in every clip so they match. Every line is checked to fit its window (about 2.5 to 3 words a second) before anything is paid. Free; ready in a minute or two: read it with get_segment_plan. Give each speaking character a voice_sample_asset_id (5 to 15 s of their voice) to keep their voice the same in every clip. Nothing is made until add_segments is proposed and applied.',
+      inputSchema: z.object({
+        video_id: z.number().int(),
+        script: z.string().min(20).max(12000).describe('The scene: action and dialogue, in screenplay form or plain prose. The words of the lines are kept.'),
+        look: z.string().max(400).describe('One line for the whole film, pasted into every clip, e.g. "Photorealistic live-action period film, Marseille 1815. Real actors, not 3D."'),
+        cast: z.array(z.object({
+          character_id: z.number().int().describe('From list_characters; their description and reference picture go to every clip they appear in.'),
+          voice_sample_asset_id: z.number().int().optional().describe('An audio asset of this character speaking, 5 to 15 s; reused in every clip so the voice stays the same.'),
+        })).max(8).optional(),
+        extras: z.array(z.object({
+          key: z.string().max(40).describe('A short name the plan uses, e.g. "crew".'),
+          asset_id: z.number().int().describe('An image in the workspace.'),
+          text: z.string().max(300).describe('What it is, e.g. "the Pharaon\'s crew lineup" or "the harbour quay".'),
+          kind: z.enum(['group', 'place']).optional().describe('group (default): any extra of this kind is one of these people; place: the location itself.'),
+        })).max(4).optional().describe('Extra pictures: a lineup of the crowd or crew, a location board.'),
+        place: z.string().max(600).optional().describe('The place, pasted into every clip.'),
+        light: z.string().max(300).optional().describe('Light for the whole scene; written for you when left out.'),
+        sound: z.string().max(300).optional().describe('Ambience and effects, and whether there is music; written for you when left out.'),
+        quality: z.enum(['480p', '720p', '1080p']).optional().describe('HappyWan resolution (default 720p).'),
+        narrator_voice_id: z.string().max(150).optional().describe('From list_voices, for any narration over the picture.'),
+        notes: z.string().max(2000).optional().describe('What to change, when revising a plan.'),
+        revise_plan_id: z.string().max(40).optional().describe('An earlier plan to revise with notes.'),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ video_id, ...rest }) => call(token, 'POST', `/videos/${video_id}/segment-plans`, rest, 'plan_segments'),
+  )
+  server.registerTool(
+    'get_segment_plan',
+    {
+      title: 'Read a segment plan',
+      description: 'A plan from plan_segments: status (planning, ready or failed), each segment with its seconds, shots, dialogue windows, pictures, voice samples, full prompt and credits, the total, and the line-fit check (issues block making it; warnings do not). Show the user the segments, warnings and total; on their yes, propose_edits with {op: "add_segments", plan_id} and apply_edits. To change it, plan_segments again with revise_plan_id and notes.',
+      inputSchema: z.object({ video_id: z.number().int(), plan_id: z.string() }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ video_id, plan_id }) => call(token, 'GET', `/videos/${video_id}/segment-plans/${plan_id}`, undefined, 'get_segment_plan'),
   )
   server.registerTool(
     'apply_edits',

@@ -57,6 +57,7 @@ class EditOperations
             'swap_visual' => ['scene' => true, 'family' => 'visuals', 'spends' => false, 'description' => 'Replace the visual with a library asset, or search stock by query.', 'inputs' => ['scene_id' => 'int', 'visual_asset_id' => 'int?', 'query' => 'string?', 'visual_type' => 'string?']],
             'generate_image' => ['scene' => true, 'family' => 'visuals', 'spends' => true, 'description' => 'Generate an AI still from the scene\'s visual prompt (and character, if set).', 'inputs' => ['scene_id' => 'int', 'model_key' => 'string?', 'style' => 'string?', 'prompt_override' => 'string?']],
             'edit_image' => ['scene' => true, 'family' => 'visuals', 'spends' => true, 'description' => 'Edit the scene\'s image with an instruction.', 'inputs' => ['scene_id' => 'int', 'instruction' => 'string', 'model_key' => 'string?']],
+            'add_segments' => ['scene' => false, 'family' => 'visuals', 'spends' => true, 'description' => 'Make a segment plan (plan_segments) into scenes, one per segment, each animated on HappyWan with its planned prompt, pictures and voice samples, and its narration voiced. Refused while the plan fails its line-fit check.', 'inputs' => ['plan_id' => 'string from plan_segments', 'after_scene_id' => 'int? insert after this scene (default: at the end)']],
             'animate' => ['scene' => true, 'family' => 'visuals', 'spends' => true, 'description' => 'Animate the scene\'s still into a motion clip (or a lip-synced spokesperson).', 'inputs' => ['scene_id' => 'int', 'tier' => implode('|', self::ANIMATE_TIERS), 'duration_seconds' => '2..30? (held to the model\'s own lengths)', 'motion_prompt' => 'string?', 'lipsync_engine' => 'string?', 'quality' => 'string?', 'with_sound' => 'bool? the clip makes its own sound (ambience, effects) on models that do; a spoken line on HappyWan always has it', 'image_mode' => 'start|none|reference? reference = made from pictures it keeps the people or place of (character sheets), no still', 'reference_asset_ids' => 'int[]? workspace images, with image_mode reference: up to 9 on HappyWan, 4 on the others', 'speak_voiceover' => 'bool? with image_mode reference on HappyWan or Seedance 2.5: the people say the scene\'s voiceover on screen, every voice in it (a whole exchange in one clip; write who says what, and the cut seconds, in motion_prompt)', 'voice_sample_asset_id' => 'int? an audio asset, 5 to 15 s of the speaker\'s voice, with image_mode reference on HappyWan: the people say the lines written in motion_prompt in that voice. Reuse the same sample in every take to keep a character\'s voice steady. Not with speak_voiceover', 'voice_sample_asset_ids' => 'int[]? 2..4 voice samples for a clip with several speakers, in the order motion_prompt names them (audio 1 = the first speaker named, audio 2 the second); each person says their lines in their own voice', 'consent' => 'bool?']],
             'cancel_animation' => ['scene' => true, 'family' => 'visuals', 'spends' => false, 'description' => 'Cancel an animation in progress.', 'inputs' => ['scene_id' => 'int']],
             'revert_animation' => ['scene' => true, 'family' => 'visuals', 'spends' => false, 'description' => 'Go back to the still.', 'inputs' => ['scene_id' => 'int']],
@@ -88,6 +89,7 @@ class EditOperations
             'swap_visual' => ['scene_id' => $sid, 'visual_asset_id' => ['nullable', 'integer'], 'query' => ['nullable', 'string', 'max:200'], 'visual_type' => ['nullable', 'string', 'max:64']],
             'generate_image' => ['scene_id' => $sid, 'style' => ['nullable', 'string', 'max:64'], 'prompt_override' => ['nullable', 'string', 'max:1000'], 'model_key' => ['nullable', 'string', 'max:40']],
             'edit_image' => ['scene_id' => $sid, 'instruction' => ['required', 'string', 'max:2000'], 'model_key' => ['nullable', 'string', 'max:40']],
+            'add_segments' => ['plan_id' => ['required', 'string', 'max:40'], 'after_scene_id' => ['nullable', 'integer']],
             'animate' => ['scene_id' => $sid, 'tier' => ['required', 'in:'.implode(',', self::ANIMATE_TIERS)], 'duration_seconds' => ['nullable', 'integer', 'min:2', 'max:30'], 'motion_prompt' => ['nullable', 'string', 'max:4000'], 'lipsync_engine' => ['nullable', 'string', 'max:32'], 'quality' => ['nullable', 'string', 'max:16'], 'with_sound' => ['nullable', 'boolean'], 'image_mode' => ['nullable', 'in:start,none,reference'], 'reference_asset_ids' => ['nullable', 'array', 'max:9'], 'reference_asset_ids.*' => ['integer'], 'speak_voiceover' => ['nullable', 'boolean'], 'voice_sample_asset_id' => ['nullable', 'integer'], 'voice_sample_asset_ids' => ['nullable', 'array', 'max:4'], 'voice_sample_asset_ids.*' => ['integer', 'distinct'], 'consent' => ['nullable', 'boolean']],
             'regenerate_music' => ['scene_id' => $sid, 'mood' => ['required', 'string', 'min:2', 'max:100'], 'duration_seconds' => ['nullable', 'integer', 'min:3', 'max:30']],
             'update_project' => ['title' => ['nullable', 'string', 'max:255'], 'aspect_ratio' => ['nullable', 'in:9:16,1:1,16:9'], 'channel_id' => ['nullable', 'integer'], 'brand_kit_id' => ['nullable', 'integer'], 'music_asset_id' => ['nullable', 'integer'], 'music_settings_json' => ['nullable', 'array']],
@@ -126,6 +128,7 @@ class EditOperations
                 return CreditService::animationCost($c['tier'], CreditService::videoQuality($c['tier'], $c['quality'] ?? null), $seconds, (bool) ($c['with_sound'] ?? false))
                     + self::spokenResync($scene, (float) $seconds, (string) $c['tier']);
             })(),
+            'add_segments' => SegmentPlanner::priceOf(SegmentPlanner::find((int) $project->workspace_id, (string) $c['plan_id']) ?? []),
             'regenerate_music' => CreditService::AI_MUSIC,
             // Making a line spoken lip-syncs the clip the scene already has.
             'update_scene' => data_get($c, 'settings.voice_settings_json.delivery') === 'spoken' && data_get($scene?->voice_settings_json, 'delivery') !== 'spoken'
@@ -168,6 +171,8 @@ class EditOperations
         $sid = (int) ($c['scene_id'] ?? 0);
 
         if (isset(BulkEdits::CONTROLLERS[$op])) return BulkEdits::execute($op, $outer, $project, $c);
+        if ($op === 'add_segments') return self::addSegments($outer, $project, $c);
+
         return self::run(fn () => match ($op) {
             'use_narration' => $sceneController()->update($req(['voice_settings_json' => ['audio_asset_id' => $c['asset_id'], 'custom_audio' => true]] + ($c['mode'] === 'audio_and_script' ? ['script_text' => $c['transcript_text']] : []), 'PATCH'), $sid),
             'use_dialogue' => (function () use ($c, $project, $sceneController, $req, $sid) {
@@ -200,6 +205,58 @@ class EditOperations
             'generate_hooks' => $projectController()->generateHooks($req([]), $project->getKey()),
             default => throw new \InvalidArgumentException("Unknown operation {$op}"),
         });
+    }
+
+    /**
+     * A segment plan made into scenes: each segment becomes a scene (after the last one made), its narration is voiced,
+     * and it is animated on HappyWan with the planned prompt, pictures and voice samples. A segment that fails says why;
+     * the others go on.
+     *
+     * @return array<string, mixed>|JsonResponse
+     */
+    private static function addSegments(Request $outer, Project $project, array $c): array|JsonResponse
+    {
+        $plan = SegmentPlanner::find((int) $project->workspace_id, (string) $c['plan_id']);
+        if (! $plan || (int) $plan['project_id'] !== (int) $project->getKey()) {
+            return response()->json(['error' => ['code' => 'plan_not_found', 'message' => 'This segment plan has expired or belongs to another video. Plan again.']], 404);
+        }
+        $after = $c['after_scene_id'] ?? null;
+        $made = [];
+        foreach ($plan['segments'] as $s) {
+            $row = ['index' => $s['index'], 'title' => $s['title']];
+            $scene = self::execute('add_scene', $outer, $project, array_filter([
+                'after_scene_id' => $after, 'label' => $s['title'] ?: 'Segment '.$s['index'], 'script_text' => $s['narration'],
+                'visual_type' => 'ai_image', 'visual_prompt' => \Illuminate\Support\Str::limit($s['situation'], 1900, ''), 'duration_seconds' => (int) $s['duration'],
+                'character_ids' => array_slice($s['character_ids'], 0, 3) ?: null,
+            ], fn ($v) => $v !== null && $v !== ''));
+            $sceneId = (int) data_get($scene, 'scene.id', data_get($scene, 'id', 0));
+            if ($scene instanceof JsonResponse || ! $sceneId) {
+                $made[] = $row + ['ok' => false, 'step' => 'add_scene', 'error' => $scene instanceof JsonResponse ? ($scene->getData(true)['error'] ?? []) : ['message' => 'No scene was made.']];
+                continue;
+            }
+            $after = $sceneId;
+            $row['scene_id'] = $sceneId;
+            if ($s['narration']) {
+                if (! empty($plan['narrator_voice_id'])) self::execute('update_scene', $outer, $project, ['scene_id' => $sceneId, 'settings' => ['voice_settings_json' => ['voice_id' => $plan['narrator_voice_id']]]]);
+                $voice = self::execute('regenerate_voice', $outer, $project, ['scene_id' => $sceneId]);
+                if ($voice instanceof JsonResponse) $row['voice_error'] = $voice->getData(true)['error'] ?? [];
+            }
+            $refs = (array) $s['reference_asset_ids'];
+            $samples = (array) $s['voice_sample_asset_ids'];
+            $clip = self::execute('animate', $outer, $project, array_filter([
+                'scene_id' => $sceneId, 'tier' => SegmentPlanner::TIER, 'quality' => $plan['quality'], 'duration_seconds' => (int) $s['duration'],
+                'motion_prompt' => $s['motion_prompt'], 'with_sound' => true, 'image_mode' => $refs ? 'reference' : 'none', 'reference_asset_ids' => $refs ?: null,
+                'voice_sample_asset_id' => count($samples) === 1 ? $samples[0] : null, 'voice_sample_asset_ids' => count($samples) > 1 ? $samples : null,
+            ], fn ($v) => $v !== null));
+            $made[] = $row + ($clip instanceof JsonResponse
+                ? ['ok' => false, 'step' => 'animate', 'error' => $clip->getData(true)['error'] ?? []]
+                : ['ok' => true]);
+        }
+        if (! array_filter($made, fn ($m) => isset($m['scene_id']))) {
+            return response()->json(['error' => ['code' => 'segments_failed', 'message' => 'No segment could be made.', 'context' => ['segments' => $made]]], 422);
+        }
+
+        return ['plan_id' => $plan['plan_id'], 'segments' => $made, 'animating' => count(array_filter($made, fn ($m) => $m['ok']))];
     }
 
     public static function inner(Request $outer, array $payload, string $method = 'POST'): Request

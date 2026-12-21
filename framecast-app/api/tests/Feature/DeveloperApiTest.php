@@ -2494,6 +2494,121 @@ class DeveloperApiTest extends TestCase
         Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class, fn ($job) => $job->referenceAssetIds === $sheets);
     }
 
+    /** A scene script becomes HappyWan segments: line-fit checked, repaired once, prompts in block order with the bible word for word. */
+    public function test_a_segment_plan_is_checked_repaired_and_made_into_animated_scenes(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100, 'services.anthropic.key' => 'test']);
+        [$ws, , $key] = $this->tenant('creator', 10000);
+        [$id] = $this->editableVideo($key, $ws->id);
+        $img = fn (string $n) => \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'image', 'storage_url' => "https://example.test/{$n}.png", 'mime_type' => 'image/png'])->id;
+        $audio = fn (string $n) => \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'audio', 'storage_url' => "https://example.test/{$n}.mp3", 'mime_type' => 'audio/mpeg', 'duration_seconds' => 9])->id;
+        $edmond = \App\Models\Character::query()->create(['workspace_id' => $ws->id, 'name' => 'Edmond', 'description' => '19, dark curly hair, navy sailor jacket', 'status' => 'active', 'reference_asset_id' => $img('edmond')]);
+        $morrel = \App\Models\Character::query()->create(['workspace_id' => $ws->id, 'name' => 'Morrel', 'description' => '55, grey whiskers, black top hat', 'status' => 'active', 'reference_asset_id' => $img('morrel')]);
+        [$ev, $mv, $crew] = [$audio('edmond-voice'), $audio('morrel-voice'), $img('crew')];
+
+        $shot = fn ($a, $b, $act) => ['start' => $a, 'end' => $b, 'camera' => 'medium shot, eye level, 50mm', 'action' => $act];
+        $segment = fn (array $dialogue, array $shots, int $len, array $present = ['Morrel', 'Edmond']) => ['title' => 'On deck', 'situation' => 'Morrel boards the Pharaon', 'present' => $present, 'extras' => ['crew'],
+            'space' => 'Morrel screen left, Edmond screen right', 'opening_state' => 'both in place at the rail', 'duration' => $len, 'shots' => $shots, 'dialogue' => $dialogue, 'narration' => null, 'locks' => ['Morrel always screen left']];
+        // First answer: a line too fast for its window and a cut inside it. The repair fixes both.
+        $bad = ['light' => 'low gold sun from screen right', 'sound' => 'gulls and rigging, no music', 'segments' => [
+            $segment([['speaker' => 'Morrel', 'start' => 0.5, 'end' => 2.0, 'text' => 'Edmond, why did you put in at Elba, my boy?']], [$shot(0, 1.5, 'Morrel asks'), $shot(1.5, 8, 'Edmond listens')], 8)]];
+        $good = ['light' => 'low gold sun from screen right', 'sound' => 'gulls and rigging, no music', 'segments' => [
+            $segment([['speaker' => 'Morrel', 'start' => 0.5, 'end' => 4.2, 'text' => 'Edmond, why did you put in at Elba, my boy?'], ['speaker' => 'Edmond', 'start' => 4.8, 'end' => 7.5, 'text' => 'The captain\'s last order, sir.']],
+                [$shot(0, 4.5, '0.5 s Morrel asks his line'), $shot(4.5, 8, '4.8 s Edmond answers')], 8),
+            $segment([], [$shot(0, 5, 'The crew hauls the topsails')], 5, ['Edmond']),
+        ]];
+        $answer = fn (array $plan) => ['content' => [['type' => 'text', 'text' => json_encode($plan)]], 'usage' => ['input_tokens' => 10, 'output_tokens' => 10]];
+        Http::fake(['api.anthropic.com/*' => Http::sequence()->push($answer($bad))->push($answer($good))]);
+
+        $body = ['script' => 'MORREL: Edmond, why did you put in at Elba, my boy? EDMOND: The captain\'s last order, sir.', 'look' => 'Photorealistic period film, Marseille 1815.',
+            'place' => 'the deck of the Pharaon', 'quality' => '480p', 'cast' => [['character_id' => $edmond->id, 'voice_sample_asset_id' => $ev], ['character_id' => $morrel->id, 'voice_sample_asset_id' => $mv]],
+            'extras' => [['key' => 'crew', 'asset_id' => $crew, 'text' => 'the Pharaon\'s crew lineup']]];
+        // Another workspace's character is refused before any planning.
+        $theirs = \App\Models\Character::query()->create(['workspace_id' => $ws->id + 999, 'name' => 'X', 'status' => 'active']);
+        $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/segment-plans", ['cast' => [['character_id' => $theirs->id]]] + $body)->assertStatus(422);
+        $planId = $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/segment-plans", $body)->assertStatus(202)->assertJsonPath('data.status', 'planning')->json('data.plan_id');
+        $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/segment-plans/{$planId}")->assertOk()->assertJsonPath('data.status', 'planning');
+        Bus::assertDispatched(\App\Jobs\PlanSegmentsJob::class, function ($job) use ($planId, $body) {
+            if ($job->planId !== $planId) return false;
+            $job->handle(app(\App\Services\Developer\SegmentPlanner::class));
+            return true;
+        });
+        Http::assertSentCount(2);
+
+        $plan = $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/segment-plans/{$planId}")->assertOk()
+            ->assertJsonPath('data.status', 'ready')->assertJsonPath('data.line_fit.ok', true)->json('data');
+        $this->assertCount(2, $plan['segments']);
+        [$one, $two] = $plan['segments'];
+        // Speakers in speaking order, each with their own sample; the cast boards and the crew lineup as pictures.
+        $this->assertSame([$morrel->reference_asset_id, $edmond->reference_asset_id, $crew], $one['reference_asset_ids']);
+        $this->assertSame([$mv, $ev], $one['voice_sample_asset_ids']);
+        $p = $one['motion_prompt'];
+        $order = ['Situation: Morrel boards the Pharaon. Photorealistic period film, Marseille 1815.', 'References: image 1 is Morrel (55, grey whiskers, black top hat).', 'image 3 is the Pharaon\'s crew lineup: anyone',
+            'Voices: audio 1 is Morrel\'s voice, audio 2 is Edmond\'s voice. Speakers in order: first Morrel, second Edmond.', 'Shot mode: 2 shots, hard cut at 4.5 s, total 8.0 s.',
+            'Space: the deck of the Pharaon. Morrel screen left', 'Opening state at 0.0 s: both in place at the rail. All subjects are in place; no one enters after this.', 'Shot 1 (0.0-4.5 s): medium shot, eye level, 50mm. 0.5 s Morrel asks his line. Hard cut at 4.5 s.',
+            "Dialogue:\n0.5-4.2 s Morrel: \"Edmond, why did you put in at Elba, my boy?\"", 'Light: low gold sun from screen right.', 'Sound: gulls and rigging, no music.', 'Locks: Morrel always screen left.'];
+        $at = -1;
+        foreach ($order as $part) {
+            $pos = strpos($p, $part);
+            $this->assertNotFalse($pos, "missing: {$part}\n{$p}");
+            $this->assertGreaterThan($at, $pos, "out of order: {$part}");
+            $at = $pos;
+        }
+        // The bible is word for word in every segment; a silent segment says so and takes no voice samples.
+        $this->assertStringContainsString('image 1 is Edmond (19, dark curly hair, navy sailor jacket).', $two['motion_prompt']);
+        $this->assertStringContainsString('Light: low gold sun from screen right', $two['motion_prompt']);
+        $this->assertStringContainsString(\App\Services\Developer\SegmentPlanner::SILENT, $two['motion_prompt']);
+        $this->assertSame([], $two['voice_sample_asset_ids']);
+        $this->assertSame(CreditService::animationCost('happywan', '480p', 8, true) + CreditService::animationCost('happywan', '480p', 5, true), $plan['credits']);
+
+        // Proposed at the plan's price, applied as two new scenes animating in order at the end of the video.
+        $before = Scene::query()->where('project_id', $id)->count();
+        $r = $this->applyEditorChanges($key, $id, [['op' => 'add_segments', 'plan_id' => $planId]])->assertOk()->assertJsonPath('data.failed', 0);
+        $made = $r->json('data.applied.0.result.segments');
+        $this->assertSame(2, $r->json('data.applied.0.result.animating'));
+        $scenes = Scene::query()->where('project_id', $id)->orderBy('scene_order')->get();
+        $this->assertCount($before + 2, $scenes);
+        $this->assertSame([$made[0]['scene_id'], $made[1]['scene_id']], $scenes->slice(-2)->pluck('id')->values()->all());
+        Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class, fn ($job) => $job->sceneId === $made[0]['scene_id'] && $job->tier === 'happywan' && $job->durationSeconds === 8
+            && $job->voiceSampleAssetIds === [$mv, $ev] && $job->imageMode === 'reference' && $job->motionPrompt === $one['motion_prompt']);
+        Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class, fn ($job) => $job->sceneId === $made[1]['scene_id'] && $job->durationSeconds === 5 && $job->speakAudioAssetId === null);
+    }
+
+    public function test_line_fit_catches_fast_lines_cuts_inside_lines_overlaps_and_gaps(): void
+    {
+        $seg = fn (array $over) => array_merge(['index' => 1, 'duration' => 10.0, 'present' => ['Morrel', 'Edmond'], 'extras' => [], 'narration' => null, 'motion_prompt' => 'x', 'voice_sample_asset_ids' => [1, 2],
+            'shots' => [['start' => 0, 'end' => 5, 'action' => 'a'], ['start' => 5, 'end' => 10, 'action' => 'b']],
+            'dialogue' => [['speaker' => 'Morrel', 'start' => 0.5, 'end' => 4.5, 'text' => 'Edmond, why did you put in at Elba?']]], $over);
+        $codes = fn (array $s) => array_column(\App\Services\Developer\LineFit::check([$s], ['morrel', 'edmond'])['issues'], 'code');
+        $this->assertSame([], $codes($seg([])));
+        $this->assertContains('too_fast', $codes($seg(['dialogue' => [['speaker' => 'Morrel', 'start' => 0.5, 'end' => 1.5, 'text' => 'Edmond, why did you put in at Elba?']]])));
+        $this->assertContains('cut_in_line', $codes($seg(['dialogue' => [['speaker' => 'Morrel', 'start' => 3.0, 'end' => 7.0, 'text' => 'Edmond, why Elba?']]])));
+        $this->assertContains('overlap', $codes($seg(['dialogue' => [['speaker' => 'Morrel', 'start' => 0.5, 'end' => 4.5, 'text' => 'Why Elba?'], ['speaker' => 'Edmond', 'start' => 4.0, 'end' => 4.9, 'text' => 'Orders.']]])));
+        $this->assertContains('outside', $codes($seg(['dialogue' => [['speaker' => 'Edmond', 'start' => 8.0, 'end' => 11.0, 'text' => 'Orders, sir.']]])));
+        $this->assertContains('unknown_speaker', $codes($seg(['dialogue' => [['speaker' => 'Fernand', 'start' => 0.5, 'end' => 3.0, 'text' => 'Mercédès!']]])));
+        $this->assertContains('shot_gap', $codes($seg(['shots' => [['start' => 0, 'end' => 4, 'action' => 'a'], ['start' => 5, 'end' => 10, 'action' => 'b']]])));
+        $this->assertContains('length', $codes($seg(['duration' => 31.0])));
+        $this->assertContains('narration_long', $codes($seg(['dialogue' => [], 'narration' => str_repeat('word ', 40)])));
+        $this->assertContains('prompt_long', $codes($seg(['motion_prompt' => str_repeat('x', 4001)])));
+        $warn = array_column(\App\Services\Developer\LineFit::check([$seg(['voice_sample_asset_ids' => []])], ['morrel', 'edmond'])['warnings'], 'code');
+        $this->assertContains('no_voice_sample', $warn);
+    }
+
+    public function test_a_plan_that_fails_line_fit_cannot_be_proposed(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant('creator', 10000);
+        [$id] = $this->editableVideo($key, $ws->id);
+        $plan = ['plan_id' => 'sp_bad', 'project_id' => $id, 'status' => 'ready', 'quality' => '480p', 'segments' => [['index' => 1, 'duration' => 8, 'narration' => null]],
+            'line_fit' => ['ok' => false, 'issues' => [['segment' => 1, 'code' => 'too_fast', 'message' => 'Segment 1: too fast']], 'warnings' => []]];
+        \Illuminate\Support\Facades\Cache::put(\App\Services\Developer\SegmentPlanner::key($ws->id, 'sp_bad'), $plan, 600);
+        $revision = \App\Http\Controllers\Api\Developer\V1\EditorController::revision(Project::findOrFail($id));
+        $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals", ['revision' => $revision, 'changes' => [['op' => 'add_segments', 'plan_id' => 'sp_bad']]])
+            ->assertStatus(422)->assertJsonPath('error.code', 'line_fit_failed');
+        $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals", ['revision' => $revision, 'changes' => [['op' => 'add_segments', 'plan_id' => 'sp_nope']]])
+            ->assertStatus(404)->assertJsonPath('error.code', 'plan_not_found');
+    }
+
     public function test_a_dialogue_track_joins_scenes_lines_in_order_with_their_times(): void
     {
         config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);

@@ -119,6 +119,8 @@ Route::prefix('developer/v1')->middleware(['auth.jwt', \App\Http\Middleware\Guar
     Route::get('/videos/{videoId}/project', [\App\Http\Controllers\Api\Developer\V1\EditorController::class, 'project'])->whereNumber('videoId');
     Route::get('/videos/{videoId}/project/schema', [\App\Http\Controllers\Api\Developer\V1\EditorController::class, 'schema'])->whereNumber('videoId');
     Route::post('/videos/{videoId}/proposals', [\App\Http\Controllers\Api\Developer\V1\EditorController::class, 'propose'])->whereNumber('videoId');
+    Route::post('/videos/{videoId}/segment-plans', [\App\Http\Controllers\Api\Developer\V1\EditorController::class, 'planSegments'])->whereNumber('videoId');
+    Route::get('/videos/{videoId}/segment-plans/{planId}', [\App\Http\Controllers\Api\Developer\V1\EditorController::class, 'segmentPlan'])->whereNumber('videoId');
     Route::post('/videos/{videoId}/proposals/{proposalId}/apply', [\App\Http\Controllers\Api\Developer\V1\EditorController::class, 'apply'])->whereNumber('videoId')->middleware('edit.history');
     Route::post('/videos/{videoId}/exports', [\App\Http\Controllers\Api\Developer\V1\EditorController::class, 'export'])->whereNumber('videoId');
     Route::get('/videos/{videoId}/exports', [\App\Http\Controllers\Api\Developer\V1\EditorController::class, 'exports'])->whereNumber('videoId');
