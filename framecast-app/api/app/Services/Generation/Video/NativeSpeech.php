@@ -68,8 +68,11 @@ final class NativeSpeech
      * A voice sample, not dialogue (owner, 2026-12-21): HappyWan re-voices whatever it hears, so one fixed sample of a
      * character's voice, reused in every take, keeps that voice steady; the lines come from the prompt.
      */
-    public static function samplePrompt(string $motion): string
+    public static function samplePrompt(string $motion, int $speakers = 1): string
     {
+        if ($speakers > 1) {
+            return trim($motion."\n\nThe reference audios are only samples of the speakers' voices, not dialogue: never say their words. Audio 1 is the voice of the first speaker the prompt names, audio 2 the second, and so on. Each person says only the lines this prompt gives them, word for word, in their own voice from their sample (the same timbre, accent, age and manner), lips matching, while everyone else keeps their lips closed. No other speech, no narrator, no background music.");
+        }
         return trim($motion."\n\nThe reference audio is only a sample of the speaker's voice, not dialogue: never say its words. Each person says only the lines this prompt gives them, word for word, in the voice of the reference audio (the same timbre, accent, age and manner), lips matching, while everyone else keeps their lips closed. No other speech, no narrator, no background music.");
     }
 

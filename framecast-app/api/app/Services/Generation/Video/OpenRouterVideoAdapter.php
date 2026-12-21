@@ -40,7 +40,7 @@ class OpenRouterVideoAdapter
      * @param  list<string>  $referenceImages  data URIs or URLs, at most 9
      * @return string the OpenRouter job id
      */
-    public function start(string $engine, string $prompt, int $seconds, ?string $startFrame, array $referenceImages, ?int $seed, string $resolution, string $aspectRatio, ?string $audioUrl = null, ?string $endFrame = null, bool $withSound = true): string
+    public function start(string $engine, string $prompt, int $seconds, ?string $startFrame, array $referenceImages, ?int $seed, string $resolution, string $aspectRatio, string|array|null $audioUrl = null, ?string $endFrame = null, bool $withSound = true): string
     {
         // Seedance 2.5, or one of the UGC models offered through OpenRouter (UgcVideoModels, 2026-10-21): each with its own
         // lengths, size and inputs.
@@ -65,7 +65,8 @@ class OpenRouterVideoAdapter
             if ($endFrame !== null) $body['frame_images'][] = ['type' => 'image_url', 'image_url' => ['url' => $endFrame], 'frame_type' => 'last_frame'];
         }
         $refs = array_map(fn ($url) => ['type' => 'image_url', 'image_url' => ['url' => $url]], array_slice(array_values($referenceImages), 0, 9));
-        if ($audioUrl !== null) $refs[] = ['type' => 'audio_url', 'audio_url' => ['url' => $audioUrl]];
+        // One audio, or several voice samples in order (audio 1, audio 2: one per speaker).
+        foreach (array_slice(array_values(array_filter((array) $audioUrl, 'is_string')), 0, 4) as $url) $refs[] = ['type' => 'audio_url', 'audio_url' => ['url' => $url]];
         if ($refs !== []) $body['input_references'] = $refs;
 
         $response = $this->http()->timeout(120)->post($this->url('/videos'), $body);

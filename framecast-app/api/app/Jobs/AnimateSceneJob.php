@@ -85,6 +85,8 @@ class AnimateSceneJob implements ShouldQueue
         public readonly ?int $speakAudioAssetId = null,
         // The audio is a sample of the speaker's voice, not the dialogue: the lines come from the prompt. Null = the scene's.
         public readonly ?bool $voiceSample = null,
+        // Several voice samples, one per speaker in the order the prompt names them (audio 1, audio 2). Null = the scene's.
+        public readonly ?array $voiceSampleAssetIds = null,
     ) {
         $this->onQueue('visual');
     }
@@ -243,6 +245,10 @@ class AnimateSceneJob implements ShouldQueue
                 // HappyWan is reached through OpenRouter, which cannot read Replicate's file store: it gets the stored file's link.
                 if ($speakAudio) $options['reference_audio_url'] = \App\Services\Generation\Video\NativeSpeech::applies($this->tier)
                     ? $this->audioUrlFor($speakAudio) : \App\Services\Generation\ReplicateFiles::copy($speakAudio, 'scene voiceover');
+                $sampleIds = array_map('intval', $this->voiceSampleAssetIds ?? (array) data_get($settings0, 'animation_voice_sample_asset_ids', []));
+                $samples = count($sampleIds) > 1 && $saysTrack
+                    ? Asset::query()->whereIn('id', $sampleIds)->get()->sortBy(fn ($a) => array_search((int) $a->id, $sampleIds, true))->values() : collect();
+                if ($samples->count() > 1) $options['reference_audio_urls'] = $samples->map(fn ($a) => $this->audioUrlFor($a))->all();
                 // The character says the line in the clip (NativeSpeech). In our voice by default: the line is voiced
                 // first, if it is not yet, and sent as the clip's audio reference. Without it, the model picks a voice.
                 if ($native) {
@@ -257,7 +263,7 @@ class AnimateSceneJob implements ShouldQueue
                 }
                 if ($saysTrack) {
                     $motion = ($this->voiceSample ?? (bool) data_get($settings0, 'animation_voice_sample'))
-                        ? \App\Services\Generation\Video\NativeSpeech::samplePrompt($motion)
+                        ? \App\Services\Generation\Video\NativeSpeech::samplePrompt($motion, max(1, $samples->count()))
                         : \App\Services\Generation\Video\NativeSpeech::trackPrompt($motion);
                     $this->stampAnimationState($scene, ['spoken_by_clip' => 'ours']);
                 }

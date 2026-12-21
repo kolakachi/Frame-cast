@@ -308,8 +308,8 @@ class ReplicateI2VAdapter implements I2VAdapter
         $refs = $imageUrl === '' ? array_values(array_filter((array) ($options['reference_image_urls'] ?? []), 'is_string')) : [];
         $end = $imageUrl !== '' ? ((string) ($options['end_image_url'] ?? '') ?: null) : null;
         // The voice a spoken line is said in (NativeSpeech): an audio reference, which costs nothing extra.
-        $audio = (string) ($options['reference_audio_url'] ?? '') ?: null;
-        $start = fn (?string $audioUrl) => $openRouter->start('happywan', $prompt !== '' ? $prompt : 'subtle natural motion', $duration, $imageUrl !== '' ? $imageUrl : null, $refs, null,
+        $audio = array_values(array_filter((array) ($options['reference_audio_urls'] ?? []), 'is_string')) ?: ((string) ($options['reference_audio_url'] ?? '') ?: null);
+        $start = fn (string|array|null $audioUrl) => $openRouter->start('happywan', $prompt !== '' ? $prompt : 'subtle natural motion', $duration, $imageUrl !== '' ? $imageUrl : null, $refs, null,
             (string) ($options['resolution'] ?? '720p'), self::seedanceShape((string) ($options['aspect_ratio'] ?? '9:16')), $audioUrl, $end, ! empty($options['with_sound']) || $audioUrl !== null);
         try {
             $id = $start($audio);

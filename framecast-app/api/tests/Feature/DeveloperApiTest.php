@@ -2406,6 +2406,14 @@ class DeveloperApiTest extends TestCase
         $this->assertTrue((bool) data_get(Scene::find($sid)->image_generation_settings_json, 'animation_voice_sample'));
         $this->assertStringContainsString('never say its words', \App\Services\Generation\Video\NativeSpeech::samplePrompt('x'));
 
+        // Two speakers: one sample each, in the order the prompt names them.
+        $edmond = \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'audio', 'storage_url' => 'https://example.test/edmond-voice.mp3', 'mime_type' => 'audio/mpeg', 'duration_seconds' => 7.0]);
+        Scene::query()->whereKey($sid)->update(['image_generation_settings_json' => json_encode([])]);
+        $two = array_diff_key($change, ['voice_sample_asset_id' => true]) + ['voice_sample_asset_ids' => [$sample->id, $edmond->id]];
+        $this->applyEditorChanges($key, $id, [$two])->assertOk()->assertJsonPath('data.failed', 0);
+        Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class, fn ($job) => $job->voiceSampleAssetIds === [$sample->id, $edmond->id] && $job->speakAudioAssetId === $sample->id);
+        $this->assertSame([$sample->id, $edmond->id], data_get(Scene::find($sid)->image_generation_settings_json, 'animation_voice_sample_asset_ids'));
+
         // Not with speak_voiceover, not another workspace's file, not without pictures to follow.
         $other = \App\Models\Asset::create(['workspace_id' => $ws->id + 999, 'asset_type' => 'audio', 'storage_url' => 'https://example.test/x.mp3']);
         Scene::query()->whereKey($sid)->update(['image_generation_settings_json' => json_encode([])]);

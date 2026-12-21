@@ -108,6 +108,27 @@ class HappyWanTest extends TestCase
         $this->assertSame('Edmond says: "Mercedes."', $posts[1]->data()['prompt'], 'and still says the line');
     }
 
+    /** Several voice samples go in order, after the character sheets: audio 1, audio 2. */
+    public function test_several_voice_samples_go_as_audio_references_in_order(): void
+    {
+        Http::fake([
+            'openrouter.test/api/v1/videos' => Http::response(['id' => 'hw-7']),
+            'openrouter.test/api/v1/videos/hw-7' => Http::response(['status' => 'completed', 'urls' => ['https://openrouter.test/signed/hw7.mp4']]),
+        ]);
+        (new ReplicateI2VAdapter())->animate('', 'Morrel and Edmond talk.', 'happywan', 8, [
+            'resolution' => '480p', 'aspect_ratio' => '16:9', 'reference_image_urls' => ['https://cdn.test/morrel.png', 'https://cdn.test/edmond.png'],
+            'reference_audio_url' => 'https://cdn.test/morrel.wav', 'reference_audio_urls' => ['https://cdn.test/morrel.wav', 'https://cdn.test/edmond.wav']]);
+
+        Http::assertSent(function (Request $req) {
+            if ($req->method() !== 'POST') return false;
+            $refs = $req->data()['input_references'] ?? [];
+            return array_column($refs, 'type') === ['image_url', 'image_url', 'audio_url', 'audio_url']
+                && $refs[2]['audio_url']['url'] === 'https://cdn.test/morrel.wav' && $refs[3]['audio_url']['url'] === 'https://cdn.test/edmond.wav'
+                && $req->data()['generate_audio'] === true;
+        });
+        $this->assertStringContainsString('Audio 1 is the voice of the first speaker', \App\Services\Generation\Video\NativeSpeech::samplePrompt('x', 2));
+    }
+
     public function test_an_unknown_resolution_is_sent_as_720p_never_left_to_the_dear_default(): void
     {
         Http::fake([

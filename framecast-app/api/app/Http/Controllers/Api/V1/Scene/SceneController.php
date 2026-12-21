@@ -1469,6 +1469,9 @@ class SceneController extends Controller
             'speak_voiceover'  => ['sometimes', 'boolean'],
             // A sample of the speaker's voice (HappyWan): the people say the lines in motion_prompt in that voice.
             'voice_sample_asset_id' => ['sometimes', 'nullable', 'integer'],
+            // One sample per speaker, in the order the prompt names them (audio 1, audio 2).
+            'voice_sample_asset_ids' => ['sometimes', 'nullable', 'array', 'min:1', 'max:4'],
+            'voice_sample_asset_ids.*' => ['integer', 'distinct'],
             // Long enough for a segment's shots, cut seconds and lines (a whole exchange in one clip).
             'motion_prompt'    => ['sometimes', 'nullable', 'string', 'max:4000'],
             // Which lip-sync model renders a spokesperson clip. Ignored by the
@@ -1531,19 +1534,21 @@ class SceneController extends Controller
         $withSound = ! empty($validated['with_sound']) && \App\Services\Generation\Video\ReplicateI2VAdapter::takesSound($validated['tier']);
         $speakAudio = null;
         $voiceSample = false;
-        if (! empty($validated['voice_sample_asset_id'])) {
+        $sampleIds = array_values(array_map('intval', $validated['voice_sample_asset_ids'] ?? (! empty($validated['voice_sample_asset_id']) ? [$validated['voice_sample_asset_id']] : [])));
+        if ($sampleIds !== []) {
             if (! empty($validated['speak_voiceover'])) {
-                return $this->error('speak_or_sample', 'Use either speak_voiceover (the people say the scene\'s voiceover) or voice_sample_asset_id (they say the prompt\'s lines in that voice), not both.', 422);
+                return $this->error('speak_or_sample', 'Use either speak_voiceover (the people say the scene\'s voiceover) or voice samples (they say the prompt\'s lines in those voices), not both.', 422);
             }
             if (! \App\Services\Generation\Video\NativeSpeech::applies($validated['tier']) || $imageMode !== 'reference') {
                 return $this->error('sample_needs_reference', 'A voice sample needs HappyWan and pictures of the people to follow (image_mode reference).', 422);
             }
-            $speakAudio = \App\Models\Asset::query()->whereKey((int) $validated['voice_sample_asset_id'])
-                ->where('workspace_id', $user->workspace_id)->whereIn('asset_type', ['audio', 'music', 'sound'])->first();
-            if (! $speakAudio || ! $speakAudio->storage_url) {
-                return $this->error('invalid_voice_sample', 'That voice sample is not an audio file in this workspace.', 422);
+            $samples = \App\Models\Asset::query()->whereIn('id', $sampleIds)
+                ->where('workspace_id', $user->workspace_id)->whereIn('asset_type', ['audio', 'music', 'sound'])->get()->filter(fn ($a) => $a->storage_url);
+            if ($samples->count() !== count($sampleIds)) {
+                return $this->error('invalid_voice_sample', 'Every voice sample must be an audio file in this workspace.', 422);
             }
-            if ((float) $speakAudio->duration_seconds > 30) {
+            $speakAudio = $samples->firstWhere('id', $sampleIds[0]);
+            if ($samples->contains(fn ($a) => (float) $a->duration_seconds > 30)) {
                 return $this->error('voice_sample_too_long', 'Keep a voice sample under 30 s; 5 to 15 s of clear speech works best.', 422);
             }
             $voiceSample = true;
@@ -1683,6 +1688,7 @@ class SceneController extends Controller
                 'animation_with_sound'       => $withSound,
                 'animation_speak_audio_asset_id' => $speakAudio?->getKey(),
                 'animation_voice_sample'     => $voiceSample,
+                'animation_voice_sample_asset_ids' => $voiceSample ? $sampleIds : [],
                 'animation_started_at'       => now()->toIso8601String(),
                 'generation_token'           => $token,
             ], $isSpokesperson && ! data_get($existing, 'spokesperson_consent.at') ? [
@@ -1725,6 +1731,7 @@ class SceneController extends Controller
                 withSound: $withSound,
                 speakAudioAssetId: $speakAudio?->getKey(),
                 voiceSample: $voiceSample,
+                voiceSampleAssetIds: $voiceSample ? $sampleIds : [],
             );
         }
 
