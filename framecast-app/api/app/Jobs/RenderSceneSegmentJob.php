@@ -28,6 +28,9 @@ class RenderSceneSegmentJob implements ShouldQueue
 
     public int $timeout = 1200;
 
+    /** The export's frame rate (ExportFrameRate). Declared with a default so jobs queued before it existed still run. */
+    public int $fps = 30;
+
     /** Tracked for cleanup if the worker is killed mid-render. */
     private ?string $tempDir = null;
 
@@ -38,7 +41,9 @@ class RenderSceneSegmentJob implements ShouldQueue
         public readonly int $totalScenes,
         public readonly float $elapsedSeconds,    // cumulative duration of preceding scenes
         public readonly float $totalDurationSeconds,
+        int $fps = 30,
     ) {
+        $this->fps = $fps;
         // Same queue as its parent export, so a priority export's scenes don't
         // queue behind standard-tier work halfway through.
         $this->onQueue(ProcessExportJob::queueForExport($exportJobId));
@@ -66,6 +71,8 @@ class RenderSceneSegmentJob implements ShouldQueue
         if (! @mkdir($this->tempDir, 0777, true) && ! is_dir($this->tempDir)) {
             throw new \RuntimeException('Unable to allocate scene render temp directory.');
         }
+
+        $this->renderFps = $this->fps ?: 30;
 
         try {
             $audioAssetId = (int) data_get($scene->voice_settings_json, 'audio_asset_id', 0);

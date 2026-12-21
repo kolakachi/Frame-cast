@@ -20,6 +20,9 @@ use Symfony\Component\Process\Process;
  */
 trait RendersExportScenes
 {
+    /** Frames per second for this export's segments (ExportFrameRate); 30 unless the export chose another. */
+    protected int $renderFps = 30;
+
     use BuildsAnimatedCaptions;
 
     // ── Dimensions ───────────────────────────────────────────────────────────
@@ -149,7 +152,7 @@ trait RendersExportScenes
             // Pad before captions: narration and captions continue while the last
             // video frame holds. Never restart a short clip to fill a scene.
             if ($isVideo) {
-                $tail[] = 'fps=30,tpad=stop_mode=clone:stop_duration='.$durationForFilter;
+                $tail[] = 'fps='.$this->renderFps.',tpad=stop_mode=clone:stop_duration='.$durationForFilter;
             }
             $tail[] = 'trim=duration='.$durationForFilter;
 
@@ -209,7 +212,7 @@ trait RendersExportScenes
                 if ($isVideo) {
                     array_push($command, '-i', $visualPath);
                 } else {
-                    array_push($command, '-loop', '1', '-framerate', '30', '-i', $visualPath);
+                    array_push($command, '-loop', '1', '-framerate', (string) $this->renderFps, '-i', $visualPath);
                 }
             } else {
                 array_push(
@@ -291,7 +294,7 @@ trait RendersExportScenes
 
             array_push(
                 $command,
-                '-r', '30',
+                '-r', (string) $this->renderFps,
                 '-filter_complex', implode(';', $complexFilters),
                 '-map', '[v_out]',
                 '-map', $audioMapLabel,
@@ -426,7 +429,7 @@ trait RendersExportScenes
 
             array_push(
                 $command,
-                '-r', '30',
+                '-r', (string) $this->renderFps,
                 '-map', '0:v:0',
                 '-map', '1:a:0',
             );
@@ -1251,7 +1254,7 @@ trait RendersExportScenes
 
         if ($effect === 'static') { return null; }
 
-        $frames = max(30, (int) round($duration * 30));
+        $frames = max($this->renderFps, (int) round($duration * $this->renderFps));
         $size   = "{$dimensions['width']}x{$dimensions['height']}";
         $speed  = match ($intensity) {
             'subtle'   => 0.0008,
@@ -1270,7 +1273,7 @@ trait RendersExportScenes
             default    => ['1.0', 'iw/2-(iw/zoom/2)', 'ih/2-(ih/zoom/2)'],
         };
 
-        return "zoompan=z='{$zExpr}':x='{$xExpr}':y='{$yExpr}':d={$frames}:s={$size}:fps=30";
+        return "zoompan=z='{$zExpr}':x='{$xExpr}':y='{$yExpr}':d={$frames}:s={$size}:fps={$this->renderFps}";
     }
 
     // ── Progress + batch sync ────────────────────────────────────────────────

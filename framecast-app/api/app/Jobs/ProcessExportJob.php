@@ -119,6 +119,7 @@ class ProcessExportJob implements ShouldQueue
 
         $sceneJobs      = [];
         $elapsedSeconds = 0.0;
+        $fps            = \App\Services\Export\ExportFrameRate::for($exportJob, $scenes);
 
         foreach ($scenes->values() as $index => $scene) {
             $sceneJobs[] = new RenderSceneSegmentJob(
@@ -128,6 +129,7 @@ class ProcessExportJob implements ShouldQueue
                 totalScenes: $scenes->count(),
                 elapsedSeconds: $elapsedSeconds,
                 totalDurationSeconds: $totalDurationSeconds,
+                fps: $fps,
             );
 
             $elapsedSeconds += max(1.0, (float) ($scene->duration_seconds ?: 3.0));
