@@ -70,6 +70,38 @@ class AnimatedShotPlanTest extends TestCase
             fn ($job) => $job->durationSeconds === 4 && $job->motionPrompt === 'slow push in' && $job->tier === 'happywan' && $job->quality === '480p');
     }
 
+    /** A four-shot prompt is never drawn as a still (it comes out a storyboard grid the clip opens on): made from words. */
+    public function test_a_several_shot_scene_animates_from_words_without_a_still(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        $method = new \ReflectionMethod(\App\Jobs\GenerateProjectAIImagesJob::class, 'animateWithoutStill');
+        $four = "Vertical 9:16 night scene, four shots with hard cuts.\nShot 1 (0-2s): wide, the car upside down.\nShot 2 (2-4s): close-up, the woman.\nShot 3 (4-5s): boots.\nShot 4 (5-8s): he lifts her out.";
+        $make = function (string $tier, string $visual) {
+            $project = new \App\Models\Project(['visual_generation_mode' => 'ai_video', 'visual_brief' => ['animate_tier' => $tier, 'animate_quality' => '480p']]);
+            $project->id = 42;
+            $scene = \Mockery::mock(\App\Models\Scene::class)->makePartial();
+            $scene->id = 7;
+            $scene->visual_prompt = $visual;
+            $scene->image_generation_settings_json = ['planned_duration' => 8, 'planned_motion' => 'Rain throughout.'];
+            $scene->shouldReceive('save')->andReturn(true);
+
+            return [$project, $scene];
+        };
+        [$project, $scene] = $make('happywan', $four);
+        $this->assertTrue($method->invoke(new \App\Jobs\GenerateProjectAIImagesJob(42), $project, $scene));
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class, fn ($job) => $job->sceneId === 7 && $job->imageMode === 'none'
+            && $job->sourceAssetId === null && $job->durationSeconds === 8 && str_starts_with((string) $job->motionPrompt, 'Vertical 9:16') && str_ends_with((string) $job->motionPrompt, 'Rain throughout.'));
+        $this->assertSame('multi_shot', $scene->image_generation_settings_json['still_skipped']);
+
+        // One shot keeps its still; so does a model that needs a start frame.
+        [$project, $scene] = $make('happywan', 'One single medium shot of a man lifting a woman from a wreck, rain.');
+        $this->assertFalse($method->invoke(new \App\Jobs\GenerateProjectAIImagesJob(42), $project, $scene));
+        [$project, $scene] = $make('quick', $four);
+        $this->assertFalse($method->invoke(new \App\Jobs\GenerateProjectAIImagesJob(42), $project, $scene));
+        $this->assertTrue(\App\Services\Generation\Video\MultiShot::is('0.0-4.5 s he asks; 4.5-8.0 s she answers'));
+        $this->assertFalse(\App\Services\Generation\Video\MultiShot::is('A 3-4 second slow push in on her face.'));
+    }
+
     public function test_unselected_or_legacy_pacing_keeps_short_animation_requests(): void
     {
         $this->assertSame(5, AnimatedShotPlan::requestSeconds(null));

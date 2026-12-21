@@ -116,8 +116,10 @@ class GenerateProjectAIImagesJob implements ShouldQueue
             ])->save();
 
             try {
-                $this->generateSceneImage($adapter, $project, $scene);
-                $this->chainAnimationIfConfigured($project, $scene);
+                if (! $this->animateWithoutStill($project, $scene)) {
+                    $this->generateSceneImage($adapter, $project, $scene);
+                    $this->chainAnimationIfConfigured($project, $scene);
+                }
             } catch (\Throwable $exception) {
                 Log::error('Project AI B-roll scene generation failed', [
                     'project_id' => $project->getKey(),
@@ -234,6 +236,51 @@ class GenerateProjectAIImagesJob implements ShouldQueue
         );
     }
 
+    /**
+     * A several-shot scene on a model that works from words (MultiShot): no still, which would come out as a storyboard
+     * grid the clip opens on. The clip is made from the scene's words, following the cast's sheets when they have them.
+     * The still is never made, so never charged.
+     */
+    private function animateWithoutStill(Project $project, Scene $scene): bool
+    {
+        if ($project->visual_generation_mode !== 'ai_video') return false;
+        $brief = is_array($project->visual_brief) ? $project->visual_brief : [];
+        $tier = (string) ($brief['animate_tier'] ?? 'quick');
+        if (! \App\Services\Generation\Video\ReplicateI2VAdapter::takesNoImage($tier)) return false;
+        $planned = (array) ($scene->image_generation_settings_json ?? []);
+        $visual = trim((string) $scene->visual_prompt);
+        $motion = trim((string) ($planned['planned_motion'] ?? ''));
+        if (! \App\Services\Generation\Video\MultiShot::is($visual."\n".$motion)) return false;
+
+        $prompt = $visual;
+        if ($motion !== '' && ! str_contains($visual, $motion)) $prompt = trim($prompt."\n\n".$motion);
+        $prompt = mb_substr($prompt, 0, 4000);
+        $refs = \App\Services\Generation\Video\ReplicateI2VAdapter::takesReferences($tier)
+            ? $this->castWithSheets($scene)->take(\App\Services\Generation\Video\ReplicateI2VAdapter::maxReferences($tier))->map(fn ($c) => (int) $c->reference_asset_id)->values()->all()
+            : [];
+        $mode = $refs ? 'reference' : 'none';
+        $quality = CreditService::videoQuality($tier, $brief['animate_quality'] ?? null);
+        $duration = (int) ($planned['planned_duration'] ?? 0) ?: \App\Services\AnimatedShotPlan::requestSeconds($brief['animation_pacing'] ?? null);
+
+        $scene->forceFill([
+            'image_generation_settings_json' => array_merge($planned, [
+                'in_progress' => false,
+                'still_skipped' => 'multi_shot',
+                'animation_in_progress' => true,
+                'animation_last_error' => null,
+                'animation_tier' => $tier,
+                'animation_duration' => $duration,
+                'animation_quality' => $quality,
+                'animation_image_mode' => $mode,
+                'animation_reference_asset_ids' => $refs,
+                'animation_started_at' => now()->toIso8601String(),
+            ]),
+        ])->save();
+        AnimateSceneJob::dispatch($scene->getKey(), $project->getKey(), $tier, $duration, $prompt, quality: $quality, imageMode: $mode, referenceAssetIds: $refs);
+
+        return true;
+    }
+
     private function generateSceneImage(ImageGenerationAdapter $adapter, Project $project, Scene $scene): void
     {
         $style = $project->ai_broll_style ?: 'cinematic';
@@ -248,6 +295,9 @@ class GenerateProjectAIImagesJob implements ShouldQueue
         // every face, hair and costume to its sheet (owner, 2026-12-19: one sheet put Danglars' face on Morrel).
         $castClause = $cast->count() > 1 ? $this->castClause($cast) : '';
         $prompt = $this->buildPrompt($project, $scene, $style, ! $useCharacterRef).$castClause;
+        // A several-shot prompt drawn as one still comes out as a storyboard grid (MultiShot): one frame of shot 1 only.
+        $multiShot = \App\Services\Generation\Video\MultiShot::is((string) $scene->visual_prompt);
+        if ($multiShot) $prompt .= \App\Services\Generation\Video\MultiShot::SINGLE_FRAME;
 
         $options = [
             'usage_context' => [
@@ -287,6 +337,7 @@ class GenerateProjectAIImagesJob implements ShouldQueue
                     ]);
                     // Re-build the prompt with the character description embedded for the fallback.
                     $prompt = $this->buildPrompt($project, $scene, $style, true).$castClause;
+                    if ($multiShot) $prompt .= \App\Services\Generation\Video\MultiShot::SINGLE_FRAME;
                     unset($options['reference_image_url'], $options['reference_image_urls']);
                 }
             }
