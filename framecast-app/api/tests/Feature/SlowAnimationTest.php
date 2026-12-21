@@ -94,6 +94,20 @@ class SlowAnimationTest extends TestCase
         $this->assertSame('Old', $scene->fresh()->image_generation_settings_json['animation_last_error']);
     }
 
+    public function test_a_clip_failed_before_it_started_frees_its_scene_but_a_rendering_one_stays(): void
+    {
+        // 2026-12-21: scene 1782's job was failed before it ran (its operation was fenced) and the scene sat "animating".
+        [$scene] = $this->scene(['animation_in_progress' => true]);
+        (new AnimateSceneJob($scene->id, $scene->project_id, 'happywan', 5, 'push in'))->failed(new \RuntimeException('API operation op_1 is needs_attention; this job is not retried.'));
+        $s = $scene->fresh()->image_generation_settings_json;
+        $this->assertFalse($s['animation_in_progress']);
+        $this->assertStringContainsString('did not start', $s['animation_last_error']);
+
+        [$rendering] = $this->scene(['animation_in_progress' => true, 'animation_prediction_id' => 'pred-live']);
+        (new AnimateSceneJob($rendering->id, $rendering->project_id, 'happywan', 5, 'push in'))->failed(new \RuntimeException('worker killed'));
+        $this->assertTrue($rendering->fresh()->image_generation_settings_json['animation_in_progress'], 'the reaper re-attaches a live prediction');
+    }
+
     private function credits(int $ws): int
     {
         return (int) DB::table('workspaces')->where('id', $ws)->value('credits_topup');

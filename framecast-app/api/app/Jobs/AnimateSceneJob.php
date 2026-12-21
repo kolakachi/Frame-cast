@@ -527,6 +527,16 @@ class AnimateSceneJob implements ShouldQueue
                 GenerationProgressed::dispatch($this->projectId, 'animation', 'failed', $why, ['scene_id' => $this->sceneId]);
             }, report: false);
         }
+        // A job failed before it ran (its operation was fenced, retries ran out before a start) leaves its own scene
+        // locked with nothing at a provider: free it with the reason (2026-12-21: scene 1782 sat "animating").
+        rescue(function () use ($exception) {
+            $scene = Scene::query()->find($this->sceneId);
+            $g = $scene?->image_generation_settings_json ?? [];
+            if (! $scene || ! data_get($g, 'animation_in_progress') || data_get($g, 'animation_prediction_id')) return;
+            $why = 'This clip did not start, so you were not charged for it. Animate the scene again.';
+            $this->stampAnimationState($scene, ['animation_in_progress' => false, 'animation_last_error' => data_get($g, 'animation_last_error') ?: $why]);
+            GenerationProgressed::dispatch($this->projectId, 'animation', 'failed', $why, ['scene_id' => $this->sceneId]);
+        }, report: false);
         // Covers the paths the catch block can't: retries exhausted, timeout,
         // worker killed. Without it a shared batch leaves scenes stuck
         // "animating" with no job left to finish them.
