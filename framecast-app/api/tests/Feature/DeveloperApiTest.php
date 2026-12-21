@@ -101,7 +101,7 @@ class DeveloperApiTest extends TestCase
         return [$u->fresh(), $plain];
     }
 
-    public function test_a_video_can_be_made_without_captions(): void
+    public function test_api_videos_have_no_captions_or_music_unless_asked(): void
     {
         config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
         [$ws, , $key] = $this->tenant('creator', 5000);
@@ -120,7 +120,12 @@ class DeveloperApiTest extends TestCase
         };
 
         $this->assertSame(['enabled' => false], $make(['captions' => false])->caption_settings_json, 'asked off: no scene shows captions');
-        $this->assertNotSame(false, data_get($make([])->caption_settings_json, 'enabled'), 'on by default, as before');
+        // Off unless asked for (owner, 2026-12-21), and no music is picked on the caller's behalf.
+        \App\Models\Asset::query()->create(['workspace_id' => $ws->id, 'asset_type' => 'music', 'title' => 'Calm', 'storage_url' => 'https://cdn.test/calm.mp3', 'tags' => ['calm']]);
+        $plain = $make([]);
+        $this->assertSame(['enabled' => false], $plain->caption_settings_json, 'off by default');
+        $this->assertNull(Project::query()->find($plain->project_id)->music_asset_id, 'no music by default');
+        $this->assertNotSame(false, data_get($make(['captions' => true])->caption_settings_json, 'enabled'), 'asked on');
     }
 
     /** A drama showrunner's shot list (owner, 2026-12-18): each scene made as written, priced exactly. */

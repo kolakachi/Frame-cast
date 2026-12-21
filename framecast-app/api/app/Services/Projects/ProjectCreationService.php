@@ -231,8 +231,9 @@ class ProjectCreationService
                     $nicheVisualStyle = $niche->default_visual_style;
                 }
 
-                // Pick a music asset matching the niche's mood if no template already sets one.
-                if ($niche->default_music_mood) {
+                // Pick a music asset matching the niche's mood if no template already sets one (not for API videos,
+                // whose music is off unless a track is given: auto_music false).
+                if ($niche->default_music_mood && ($validated['auto_music'] ?? true) !== false) {
                     $nicheMusicAssetId = Asset::query()
                         ->where('workspace_id', $user->workspace_id)
                         ->where('asset_type', 'music')
@@ -257,7 +258,7 @@ class ProjectCreationService
 
         // Music for a video with no niche (2026-10-28): a custom niche's chosen mood, else calm, ducked under the voice.
         // It only reached the script as text before, so these videos had no music at all.
-        if (! $nicheMusicAssetId && empty($niche) && $validated['source_type'] !== 'blank') {
+        if (! $nicheMusicAssetId && empty($niche) && $validated['source_type'] !== 'blank' && ($validated['auto_music'] ?? true) !== false) {
             $nicheMusicAssetId = Asset::query()->where('workspace_id', $user->workspace_id)->where('asset_type', 'music')
                 ->whereJsonContains('tags', self::libraryMood((string) ($validated['music_mood'] ?? '')))->inRandomOrder()->value('id');
         }

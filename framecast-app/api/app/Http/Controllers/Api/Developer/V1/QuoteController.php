@@ -242,7 +242,10 @@ class QuoteController extends DeveloperController
             'languages' => $input['languages'] ?? null,
             'platform_target' => $input['platform_target'] ?? null,
             'allow_script_edit' => $input['allow_script_edit'] ?? null,
-            'captions' => $input['captions'] ?? null,
+            // Captions and background music are off unless asked for (owner, 2026-12-21): captions: true turns captions
+            // on, a music_asset_id adds that track; no track is picked on the caller's behalf.
+            'captions' => $input['captions'] ?? false,
+            'auto_music' => false,
             // Not a store() field: applied to the project right after create.
             'music_asset_id' => $input['music_asset_id'] ?? null,
         ], static fn (mixed $v): bool => $v !== null);
