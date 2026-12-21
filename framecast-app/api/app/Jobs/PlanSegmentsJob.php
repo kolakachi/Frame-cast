@@ -33,6 +33,10 @@ class PlanSegmentsJob implements ShouldQueue
 
     public function failed(?\Throwable $e): void
     {
+        // Redis hands a job that runs past retry_after (90 s) to another worker, which finds its one try spent and fails it
+        // while the first is still planning: that is not a failure. A plan that never finishes reads as failed after
+        // STALE_MINUTES (EditorController::segmentPlan).
+        if ($e instanceof \Illuminate\Queue\MaxAttemptsExceededException) return;
         $project = Project::query()->find($this->projectId);
         if ($project) $this->markFailed($project, 'Planning failed. Try again.');
     }

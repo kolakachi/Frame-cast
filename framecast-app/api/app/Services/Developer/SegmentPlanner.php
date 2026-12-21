@@ -39,6 +39,9 @@ class SegmentPlanner
 
     public const TTL_HOURS = 24;
 
+    /** A plan still planning after this long has died with its worker. */
+    public const STALE_MINUTES = 12;
+
     public const REFS = ' The images give only faces, bodies and clothes; camera and action come from this prompt. Each face matches its reference exactly, in every shot and at every distance.';
 
     public const LIPS = 'Only the person speaking moves their lips; everyone else keeps their lips closed, only breathing and blinking.';
@@ -54,7 +57,7 @@ class SegmentPlanner
     public static function start(Project $project, array $input): string
     {
         $planId = 'sp_'.Str::lower(Str::random(20));
-        Cache::put(self::key((int) $project->workspace_id, $planId), ['plan_id' => $planId, 'project_id' => (int) $project->getKey(), 'status' => 'planning'], now()->addHours(self::TTL_HOURS));
+        Cache::put(self::key((int) $project->workspace_id, $planId), ['plan_id' => $planId, 'project_id' => (int) $project->getKey(), 'status' => 'planning', 'started_at' => now()->toIso8601String()], now()->addHours(self::TTL_HOURS));
         \App\Jobs\PlanSegmentsJob::dispatch((int) $project->getKey(), $planId, $input)->onQueue('generation');
 
         return $planId;

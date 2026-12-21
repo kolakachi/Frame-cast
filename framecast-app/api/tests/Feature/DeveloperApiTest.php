@@ -2607,6 +2607,13 @@ class DeveloperApiTest extends TestCase
             ->assertStatus(422)->assertJsonPath('error.code', 'line_fit_failed');
         $this->withToken($key)->postJson("/api/developer/v1/videos/{$id}/proposals", ['revision' => $revision, 'changes' => [['op' => 'add_segments', 'plan_id' => 'sp_nope']]])
             ->assertStatus(404)->assertJsonPath('error.code', 'plan_not_found');
+
+        // A second worker giving up on a long plan does not fail it; a plan that never finishes reads as failed.
+        \Illuminate\Support\Facades\Cache::put(\App\Services\Developer\SegmentPlanner::key($ws->id, 'sp_slow'), ['plan_id' => 'sp_slow', 'project_id' => $id, 'status' => 'planning', 'started_at' => now()->toIso8601String()], 3600);
+        (new \App\Jobs\PlanSegmentsJob($id, 'sp_slow', []))->failed(new \Illuminate\Queue\MaxAttemptsExceededException('x'));
+        $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/segment-plans/sp_slow")->assertJsonPath('data.status', 'planning');
+        $this->travel(13)->minutes();
+        $this->withToken($key)->getJson("/api/developer/v1/videos/{$id}/segment-plans/sp_slow")->assertJsonPath('data.status', 'failed');
     }
 
     public function test_a_dialogue_track_joins_scenes_lines_in_order_with_their_times(): void

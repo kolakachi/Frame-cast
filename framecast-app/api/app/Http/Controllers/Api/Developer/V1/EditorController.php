@@ -171,6 +171,10 @@ class EditorController extends DeveloperController
         if (! $project) return $this->fail('not_found', 'Video not found.', 404);
         $plan = \App\Services\Developer\SegmentPlanner::find((int) $project->workspace_id, $planId);
         if (! $plan || (int) $plan['project_id'] !== (int) $project->getKey()) return $this->fail('plan_not_found', 'No such segment plan for this video (plans are kept a day).', 404);
+        if (($plan['status'] ?? '') === 'planning' && ! empty($plan['started_at'])
+            && \Illuminate\Support\Carbon::parse($plan['started_at'])->lt(now()->subMinutes(\App\Services\Developer\SegmentPlanner::STALE_MINUTES))) {
+            $plan = ['status' => 'failed', 'error' => 'Planning stopped before it finished. Plan again.'] + $plan;
+        }
         if (($plan['status'] ?? '') === 'ready') {
             // Prices as they are now.
             foreach ($plan['segments'] as &$s) $s['credits'] = \App\Services\Developer\SegmentPlanner::segmentPrice($s, (string) $plan['quality'], $plan['narrator_voice_id'] ?? null);
