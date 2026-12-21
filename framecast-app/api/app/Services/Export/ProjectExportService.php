@@ -166,7 +166,12 @@ class ProjectExportService
                     throw new RuntimeException("Scene {$scene->scene_order} references an unavailable asset.");
                 }
             }
-            if (trim((string) $scene->script_text) !== '' && data_get($scene->voice_settings_json, 'is_outdated')) {
+            // A clip that says its own line (clip_sound "only" on a video) is the scene's voice: the render drops the
+            // narration there, so a missing or outdated one cannot block the export (2026-12-21: HappyWan clips speaking
+            // in a voice sample had lines but no narration and could not be exported).
+            $clipSpeaks = data_get($scene->voice_settings_json, 'clip_sound') === 'only' && $scene->visual_asset_id
+                && Asset::where('workspace_id', $project->workspace_id)->whereKey($scene->visual_asset_id)->where('asset_type', 'video')->exists();
+            if (! $clipSpeaks && trim((string) $scene->script_text) !== '' && data_get($scene->voice_settings_json, 'is_outdated')) {
                 throw new RuntimeException("Scene {$scene->scene_order} has outdated narration. Re-record it before exporting.");
             }
             if (! empty($settings['animation_outdated'])) {
@@ -189,7 +194,7 @@ class ProjectExportService
             if (! $scene->visual_asset_id && ! in_array((string) $scene->visual_type, $visualOptionalTypes, true)) {
                 throw new RuntimeException("Scene {$scene->scene_order} is missing its visual — generate it before exporting.");
             }
-            if (trim((string) $scene->script_text) !== '' && ! data_get($scene->voice_settings_json, 'audio_asset_id')) {
+            if (! $clipSpeaks && trim((string) $scene->script_text) !== '' && ! data_get($scene->voice_settings_json, 'audio_asset_id')) {
                 throw new RuntimeException("Scene {$scene->scene_order} is missing its voiceover — generate it before exporting.");
             }
         }

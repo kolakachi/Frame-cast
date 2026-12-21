@@ -71,6 +71,18 @@ class EditorIntegrityTest extends TestCase
         $this->expectExceptionMessage('outdated narration');
         $this->service()->assertExportable($project);
     }
+    public function test_a_clip_that_says_its_line_needs_no_narration_to_export(): void
+    {
+        // 2026-12-21: HappyWan clips speaking in a voice sample had lines but no narration and blocked the export.
+        [, $project,$scene,$asset]=$this->fixture();
+        $scene->script_text='Forty years I have watched ships come home.';$scene->voice_settings_json=['clip_sound'=>'only','is_outdated'=>true];$scene->save();
+        $this->service()->assertExportable($project);
+        // On a still the clip cannot speak: the narration is still required.
+        $still=Asset::create(['workspace_id'=>$asset->workspace_id,'asset_type'=>'image','storage_url'=>'minio://still.png']);
+        $scene->visual_asset_id=$still->id;$scene->voice_settings_json=['clip_sound'=>'only'];$scene->save();
+        $this->expectExceptionMessage('missing its voiceover');
+        $this->service()->assertExportable($project);
+    }
     public function test_cross_workspace_audio_cannot_be_assigned(): void
     {
         [$user,,$scene]=$this->fixture();
