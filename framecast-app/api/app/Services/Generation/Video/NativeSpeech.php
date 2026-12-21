@@ -64,6 +64,15 @@ final class NativeSpeech
         return trim($motion."\n\nThe dialogue is the reference audio, word for word: each line is said on screen by the person the prompt gives it to, lips matching, while everyone else keeps their lips closed. No other speech, no narrator, no background music.");
     }
 
+    /**
+     * A voice sample, not dialogue (owner, 2026-12-21): HappyWan re-voices whatever it hears, so one fixed sample of a
+     * character's voice, reused in every take, keeps that voice steady; the lines come from the prompt.
+     */
+    public static function samplePrompt(string $motion): string
+    {
+        return trim($motion."\n\nThe reference audio is only a sample of the speaker's voice, not dialogue: never say its words. Each person says only the lines this prompt gives them, word for word, in the voice of the reference audio (the same timbre, accent, age and manner), lips matching, while everyone else keeps their lips closed. No other speech, no narrator, no background music.");
+    }
+
     /** The clip's prompt with who says what, word for word. */
     public static function prompt(Scene $scene, string $motion, bool $withOurVoice): string
     {

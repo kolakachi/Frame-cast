@@ -1467,6 +1467,8 @@ class SceneController extends Controller
             'with_sound'       => ['sometimes', 'boolean'],
             // Beta: Seedance 2.5 makes the referenced person speak this scene's voiceover, lips in sync.
             'speak_voiceover'  => ['sometimes', 'boolean'],
+            // A sample of the speaker's voice (HappyWan): the people say the lines in motion_prompt in that voice.
+            'voice_sample_asset_id' => ['sometimes', 'nullable', 'integer'],
             // Long enough for a segment's shots, cut seconds and lines (a whole exchange in one clip).
             'motion_prompt'    => ['sometimes', 'nullable', 'string', 'max:4000'],
             // Which lip-sync model renders a spokesperson clip. Ignored by the
@@ -1528,6 +1530,24 @@ class SceneController extends Controller
         $durationSeconds = \App\Services\Generation\Video\ReplicateI2VAdapter::lengthFor($validated['tier'], (int) ($validated['duration_seconds'] ?? 5));
         $withSound = ! empty($validated['with_sound']) && \App\Services\Generation\Video\ReplicateI2VAdapter::takesSound($validated['tier']);
         $speakAudio = null;
+        $voiceSample = false;
+        if (! empty($validated['voice_sample_asset_id'])) {
+            if (! empty($validated['speak_voiceover'])) {
+                return $this->error('speak_or_sample', 'Use either speak_voiceover (the people say the scene\'s voiceover) or voice_sample_asset_id (they say the prompt\'s lines in that voice), not both.', 422);
+            }
+            if (! \App\Services\Generation\Video\NativeSpeech::applies($validated['tier']) || $imageMode !== 'reference') {
+                return $this->error('sample_needs_reference', 'A voice sample needs HappyWan and pictures of the people to follow (image_mode reference).', 422);
+            }
+            $speakAudio = \App\Models\Asset::query()->whereKey((int) $validated['voice_sample_asset_id'])
+                ->where('workspace_id', $user->workspace_id)->whereIn('asset_type', ['audio', 'music', 'sound'])->first();
+            if (! $speakAudio || ! $speakAudio->storage_url) {
+                return $this->error('invalid_voice_sample', 'That voice sample is not an audio file in this workspace.', 422);
+            }
+            if ((float) $speakAudio->duration_seconds > 30) {
+                return $this->error('voice_sample_too_long', 'Keep a voice sample under 30 s; 5 to 15 s of clear speech works best.', 422);
+            }
+            $voiceSample = true;
+        }
         if (! empty($validated['speak_voiceover'])) {
             // HappyWan says the voiceover itself, every voice in it, from the reference pictures: a whole exchange in one
             // clip, with its cuts written in the prompt (owner, 2026-12-20, after Toonflow's segments).
@@ -1662,6 +1682,7 @@ class SceneController extends Controller
                 'animation_reference_asset_ids' => $referenceAssets->pluck('id')->all(),
                 'animation_with_sound'       => $withSound,
                 'animation_speak_audio_asset_id' => $speakAudio?->getKey(),
+                'animation_voice_sample'     => $voiceSample,
                 'animation_started_at'       => now()->toIso8601String(),
                 'generation_token'           => $token,
             ], $isSpokesperson && ! data_get($existing, 'spokesperson_consent.at') ? [
@@ -1703,6 +1724,7 @@ class SceneController extends Controller
                 referenceAssetIds: $referenceAssets->pluck('id')->all(),
                 withSound: $withSound,
                 speakAudioAssetId: $speakAudio?->getKey(),
+                voiceSample: $voiceSample,
             );
         }
 

@@ -2390,6 +2390,31 @@ class DeveloperApiTest extends TestCase
             && $job->speakAudioAssetId === $track->id && $job->durationSeconds === 14);
     }
 
+    public function test_a_voice_sample_makes_happywan_say_the_prompts_lines_in_that_voice(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant('creator', 10000);
+        [$id, [$sid]] = $this->editableVideo($key, $ws->id);
+        $sample = \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'audio', 'storage_url' => 'https://example.test/morrel-voice.mp3', 'mime_type' => 'audio/mpeg', 'duration_seconds' => 9.0]);
+        $sheet = \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'image', 'storage_url' => 'https://example.test/morrel.png', 'mime_type' => 'image/png']);
+        $change = ['op' => 'animate', 'scene_id' => $sid, 'tier' => 'happywan', 'quality' => '480p', 'duration_seconds' => 5, 'image_mode' => 'reference',
+            'reference_asset_ids' => [$sheet->id], 'voice_sample_asset_id' => $sample->id, 'motion_prompt' => 'Morrel says: "Go home, my boy."'];
+        // Priced at the asked length, not the sample's: the sample is only the voice.
+        $this->assertSame(22, \App\Services\Developer\EditOperations::price('animate', Project::find($id), Scene::find($sid), $change));
+        $this->applyEditorChanges($key, $id, [$change])->assertOk()->assertJsonPath('data.applied.0.ok', true);
+        Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class, fn ($job) => $job->speakAudioAssetId === $sample->id && $job->voiceSample === true && $job->durationSeconds === 5);
+        $this->assertTrue((bool) data_get(Scene::find($sid)->image_generation_settings_json, 'animation_voice_sample'));
+        $this->assertStringContainsString('never say its words', \App\Services\Generation\Video\NativeSpeech::samplePrompt('x'));
+
+        // Not with speak_voiceover, not another workspace's file, not without pictures to follow.
+        $other = \App\Models\Asset::create(['workspace_id' => $ws->id + 999, 'asset_type' => 'audio', 'storage_url' => 'https://example.test/x.mp3']);
+        Scene::query()->whereKey($sid)->update(['image_generation_settings_json' => json_encode([])]);
+        foreach ([['speak_voiceover' => true], ['voice_sample_asset_id' => $other->id], ['image_mode' => 'none', 'reference_asset_ids' => null]] as $bad) {
+            $r = $this->applyEditorChanges($key, $id, [array_filter(array_merge($change, $bad), fn ($v) => $v !== null)]);
+            $this->assertSame(1, $r->json('data.failed'), json_encode($bad).' '.$r->getContent());
+        }
+    }
+
     public function test_a_dialogue_track_joins_scenes_lines_in_order_with_their_times(): void
     {
         config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);

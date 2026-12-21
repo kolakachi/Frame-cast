@@ -83,6 +83,8 @@ class AnimateSceneJob implements ShouldQueue
         public readonly ?bool $withSound = null,
         // Beta: the narration Seedance 2.5 makes the referenced person speak (reference_audios).
         public readonly ?int $speakAudioAssetId = null,
+        // The audio is a sample of the speaker's voice, not the dialogue: the lines come from the prompt. Null = the scene's.
+        public readonly ?bool $voiceSample = null,
     ) {
         $this->onQueue('visual');
     }
@@ -254,7 +256,9 @@ class AnimateSceneJob implements ShouldQueue
                     $motion = rtrim($motion).' '.\App\Services\Generation\Image\ScenePrompt::EXTRAS_WITH_CAST;
                 }
                 if ($saysTrack) {
-                    $motion = \App\Services\Generation\Video\NativeSpeech::trackPrompt($motion);
+                    $motion = ($this->voiceSample ?? (bool) data_get($settings0, 'animation_voice_sample'))
+                        ? \App\Services\Generation\Video\NativeSpeech::samplePrompt($motion)
+                        : \App\Services\Generation\Video\NativeSpeech::trackPrompt($motion);
                     $this->stampAnimationState($scene, ['spoken_by_clip' => 'ours']);
                 }
                 // A character's Seedance 2.5 clip goes as pencil drawings, which Seedance renders as real people instead of
