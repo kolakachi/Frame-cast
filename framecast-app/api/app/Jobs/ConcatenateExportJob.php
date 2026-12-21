@@ -29,7 +29,7 @@ class ConcatenateExportJob implements ShouldQueue
     use TracksJobFailure;
     use RendersExportScenes;
 
-    public int $timeout = 900;
+    public int $timeout = 2400;
 
     private ?string $tempDir = null;
 
@@ -233,14 +233,14 @@ class ConcatenateExportJob implements ShouldQueue
 
             $this->syncBatchJob($exportJob->fresh());
             $this->dispatchProgress($exportJob, 'completed', 100, 'Export complete.');
-
+            // The rendered segments go once the file is made. A failed attempt keeps them for its retry, and failed()
+            // removes them after the last one (2026-12-21: the retry found "Segment 0 missing from storage").
+            $this->deleteTempSegments($this->exportJobId, $this->sceneCount);
         } finally {
             if ($this->tempDir !== null) {
                 $this->cleanupTempDir($this->tempDir);
                 $this->tempDir = null;
             }
-            // Always delete temp segments from MinIO regardless of success/failure.
-            $this->deleteTempSegments($this->exportJobId, $this->sceneCount);
         }
     }
 

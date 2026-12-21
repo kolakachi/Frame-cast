@@ -589,6 +589,13 @@ trait RendersExportScenes
             }
         }
 
+        // Straight cuts between segments that share one picture format: the picture is copied, not encoded again, and
+        // the sound is joined in its own light pass (2026-12-21: a 48-scene export spent its whole 10 minutes encoding
+        // the join in one pass and failed).
+        if (array_filter($transitions) === [] && $this->concatByCopy($segmentPaths, $outputFile, $tempDir)) {
+            return;
+        }
+
         $command = ['ffmpeg', '-y'];
         foreach ($segmentPaths as $path) {
             array_push($command, '-i', $path);
@@ -605,9 +612,67 @@ trait RendersExportScenes
             $outputFile,
         );
 
+        // Encoding the whole video again takes longer the longer it runs: allow for its length.
+        $total = array_sum(array_map(fn (string $p): float => (float) ($this->probeMediaDuration($p) ?? 0), $segmentPaths));
         $process = new Process($command);
-        $process->setTimeout(600);
+        $process->setTimeout(max(600, (int) ceil($total * 4)));
         $process->mustRun();
+    }
+
+    /**
+     * Joins segments whose video streams match by copying the picture; the sound of each segment is cut or padded to
+     * its picture's length before joining, so sound and picture stay together however many segments there are.
+     * False when the segments differ in picture format (the caller then encodes the join).
+     *
+     * @param  list<string>  $segmentPaths
+     */
+    protected function concatByCopy(array $segmentPaths, string $outputFile, string $tempDir): bool
+    {
+        $formats = [];
+        $lengths = [];
+        foreach ($segmentPaths as $path) {
+            $probe = new Process(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                'stream=codec_name,width,height,pix_fmt,r_frame_rate,time_base,duration', '-of', 'json', $path]);
+            $probe->setTimeout(30);
+            $probe->run();
+            $stream = $probe->isSuccessful() ? (json_decode($probe->getOutput(), true)['streams'][0] ?? null) : null;
+            $length = (float) ($stream['duration'] ?? 0);
+            if (! $stream || $length <= 0 || ! $this->probeHasAudioStream($path)) return false;
+            unset($stream['duration']);
+            $formats[] = $stream;
+            $lengths[] = $length;
+        }
+        if (count(array_unique(array_map('json_encode', $formats))) !== 1) return false;
+
+        $list = $tempDir.'/concat-list.txt';
+        file_put_contents($list, implode("\n", array_map(fn (string $p): string => "file '".str_replace("'", "'\\''", $p)."'", $segmentPaths))."\n");
+        $video = $tempDir.'/concat-video.mp4';
+        $audio = $tempDir.'/concat-audio.m4a';
+
+        $join = new Process(['ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', $list, '-map', '0:v:0', '-c:v', 'copy', '-an', $video]);
+        $join->setTimeout(600);
+        $join->mustRun();
+
+        $command = ['ffmpeg', '-y'];
+        foreach ($segmentPaths as $path) array_push($command, '-i', $path);
+        $parts = '';
+        foreach ($lengths as $i => $length) {
+            $parts .= sprintf('[%d:a]aresample=44100,aformat=channel_layouts=stereo,apad,atrim=0:%.6f,asetpts=PTS-STARTPTS[a%d];', $i, $length, $i);
+        }
+        $parts .= implode('', array_map(fn (int $i): string => "[a{$i}]", array_keys($lengths))).'concat=n='.count($lengths).':v=0:a=1[outa]';
+        array_push($command, '-filter_complex', $parts, '-map', '[outa]', '-c:a', 'aac', '-ar', '44100', '-ac', '2', $audio);
+        $sound = new Process($command);
+        $sound->setTimeout(max(600, (int) ceil(array_sum($lengths))));
+        $sound->mustRun();
+
+        $mux = new Process(['ffmpeg', '-y', '-i', $video, '-i', $audio, '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-shortest', '-movflags', '+faststart', $outputFile]);
+        $mux->setTimeout(600);
+        $mux->mustRun();
+        @unlink($video);
+        @unlink($audio);
+        @unlink($list);
+
+        return true;
     }
 
     protected function applyMusicMix(Project $project, Asset $musicAsset, string $videoFile, string $outputFile, string $tempDir): void
