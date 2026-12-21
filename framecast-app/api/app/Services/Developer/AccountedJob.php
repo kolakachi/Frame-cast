@@ -74,10 +74,9 @@ class AccountedJob
         if (! $id || ! $uuid || self::$active !== null) return $next($command);
         if (! OperationFence::acquire($id)) throw new \RuntimeException('Operation is being reconciled.');
         self::$active = $uuid;
-        $spentBefore = null;
         $start = false;
         try {
-            $start = DB::transaction(function () use ($id, $uuid, &$spentBefore) {
+            $start = DB::transaction(function () use ($id, $uuid) {
                 $op = DB::table('api_operations')->where('id', $id)->lockForUpdate()->first();
                 if (! $op || $op->status !== 'running') return false;
                 $job = DB::table('api_operation_jobs')->where('id', $uuid)->where('operation_id', $id)->first();
@@ -85,11 +84,11 @@ class AccountedJob
                     DB::table('api_operations')->where('id', $id)->update(['status' => 'needs_attention', 'updated_at' => now()]);
                     return false;
                 }
-                $spentBefore = (int) $op->spent_credits;
                 DB::table('api_operation_jobs')->where('id', $uuid)->update(['status' => 'running', 'updated_at' => now()]);
                 return true;
             });
             if (! $start) throw new \RuntimeException('Operation cannot safely repeat this job. Inspect its status before retrying.');
+            OperationAccounting::attemptStarted();
             return $next($command);
         } catch (\Throwable $e) {
             if ($start) {
@@ -99,7 +98,8 @@ class AccountedJob
                 // voice). Either way a retry cannot pay twice, so the operation keeps running instead of being
                 // fenced with its credits held (2026-10-09: one failed scene held 368 credits overnight).
                 // A refused charge (OperationBudgetExceeded) is never retried: an accounted action stops there.
-                if ($op && ((int) $op->spent_credits === $spentBefore || ($command instanceof RepeatableAfterCharge && ! $e instanceof OperationBudgetExceeded))) {
+                // Judged by this attempt's own charges: siblings of one approval charge in parallel.
+                if ($op && (OperationAccounting::attemptNet() <= 0 || ($command instanceof RepeatableAfterCharge && ! $e instanceof OperationBudgetExceeded))) {
                     // Nothing was charged in this attempt: an ordinary retry is
                     // as safe here as it is for the dashboard's own jobs.
                     DB::table('api_operation_jobs')->where('id', $uuid)->where('status', 'running')

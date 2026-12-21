@@ -95,7 +95,9 @@ class AppServiceProvider extends ServiceProvider
             if (! $id) {
                 return [];
             }
-            \App\Services\Developer\OperationAccounting::queued($id, $payload['uuid']);
+            if (! \App\Services\Developer\OperationAccounting::queued($id, $payload['uuid'])) {
+                return [];
+            }
 
             return ['wyv_api_operation' => $id];
         });

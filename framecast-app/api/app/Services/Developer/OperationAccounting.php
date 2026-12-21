@@ -14,6 +14,24 @@ class OperationAccounting
 {
     public const CONTEXT = 'wyv_api_operation';
 
+    /**
+     * Credits this process moved for the operation during the current job attempt (debits minus refunds). A failed
+     * attempt is judged by its own charges, never by the operation's total: sibling jobs of one approval run in
+     * parallel, and a sibling's charge made a job that had refunded itself look like it kept a charge
+     * (2026-12-21: one refused HappyWan clip fenced an 11-clip operation and two good clips were thrown away).
+     */
+    private static int $attemptNet = 0;
+
+    public static function attemptStarted(): void
+    {
+        self::$attemptNet = 0;
+    }
+
+    public static function attemptNet(): int
+    {
+        return self::$attemptNet;
+    }
+
     public static function enabled(): bool
     {
         return (bool) config('developer.operation_accounting', false);
@@ -88,6 +106,7 @@ class OperationAccounting
             'spent_credits' => $op->spent_credits + $amount,
             'reserved_credits' => max(0, $op->reserved_credits - $amount), 'updated_at' => now(),
         ]);
+        self::$attemptNet += $amount;
 
         // The person who approved the work is the one it is spent (or refunded) for, whichever job or callback moves it.
         return ['api_operation_id' => $id, 'api_key_id' => $op->api_key_id] + (! empty($op->user_id) ? ['user_id' => (int) $op->user_id] : []);
@@ -109,21 +128,30 @@ class OperationAccounting
             'reserved_credits' => in_array($op->status, ['running', 'needs_attention'], true) ? $op->reserved_credits + $amount : 0,
             'updated_at' => now(),
         ]);
+        self::$attemptNet -= $amount;
 
         // The person who approved the work is the one it is spent (or refunded) for, whichever job or callback moves it.
         return ['api_operation_id' => $id, 'api_key_id' => $op->api_key_id] + (! empty($op->user_id) ? ['user_id' => (int) $op->user_id] : []);
     }
 
-    public static function queued(string $id, string $uuid): void
+    /**
+     * Records a job queued under the operation. False: the operation was settled while the job dispatching this one
+     * was already running, so the new job goes out detached from it. It still carries the operation in its context,
+     * where debit() refuses any charge, so only free follow-up work (a transcript, a broadcast) runs. Throwing there
+     * failed the running job after its clip was made (2026-12-21). New work from a request still throws.
+     */
+    public static function queued(string $id, string $uuid): bool
     {
-        DB::transaction(function () use ($id, $uuid) {
+        return DB::transaction(function () use ($id, $uuid) {
             $op = DB::table('api_operations')->where('id', $id)->lockForUpdate()->first();
             if (! $op || $op->status !== 'running') {
+                if ($op && Context::getHidden('wyv_api_job')) return false;
                 throw new \DomainException('Cannot dispatch work against a settled operation.');
             }
             DB::table('api_operation_jobs')->insertOrIgnore([
                 'id' => $uuid, 'operation_id' => $id, 'status' => 'pending', 'created_at' => now(), 'updated_at' => now(),
             ]);
+            return true;
         });
     }
 

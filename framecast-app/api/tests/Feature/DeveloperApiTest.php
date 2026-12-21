@@ -2054,6 +2054,58 @@ class DeveloperApiTest extends TestCase
         $this->assertSame(['failed', 0, 10], [$op->status, (int) $op->reserved_credits, (int) $op->spent_credits], 'the unused hold goes back');
     }
 
+    public function test_a_job_that_refunded_itself_is_not_fenced_by_a_siblings_parallel_charge(): void
+    {
+        // 2026-12-21: clip 9 was refused and refunded while clip 10 was charged; the operation's total moved, so clip 9
+        // looked like it kept a charge, the operation was fenced, and the clips still queued or rendering were lost.
+        $this->enableOperationAccounting();
+        Bus::swap(new \Illuminate\Bus\Dispatcher(app()));
+        Bus::pipeThrough([\App\Services\Developer\AccountedJob::class]);
+        [$ws, , $token] = $this->tenant('creator', 100);
+        $key = ApiKey::resolve($token);
+        $id = DB::transaction(fn () => \App\Services\Developer\OperationAccounting::reserve($this->operationQuote($ws, 40), $key->id));
+        try {
+            \Illuminate\Support\Facades\Queue::connection('sync')->push(new OperationAccountingScenarioJob($ws->id, 'refund_while_sibling_charges'));
+            $this->fail('expected the job exception to surface');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('probe: refunded', $e->getMessage());
+        }
+        $op = DB::table('api_operations')->where('id', $id)->first();
+        $this->assertSame('running', $op->status, 'not fenced');
+        $this->assertSame(5, (int) $op->spent_credits, 'only the sibling\'s charge stays');
+        // The sync queue does not retry, so the job's own record ends failed; the operation settles normally.
+        \App\Services\Developer\OperationAccounting::close($id);
+        $this->assertSame('failed', DB::table('api_operations')->where('id', $id)->value('status'));
+    }
+
+    public function test_a_running_job_can_still_queue_free_follow_up_work_after_its_operation_is_fenced(): void
+    {
+        // 2026-12-21: a clip finished after a sibling fenced the operation; queueing its follow-up threw, so the clip
+        // was failed and refunded although the provider had made it.
+        $this->enableOperationAccounting();
+        [$ws, , $token] = $this->tenant('creator', 100);
+        $key = ApiKey::resolve($token);
+        $id = DB::transaction(fn () => \App\Services\Developer\OperationAccounting::reserve($this->operationQuote($ws, 40), $key->id));
+        DB::table('api_operations')->where('id', $id)->update(['status' => 'needs_attention']);
+        \Illuminate\Support\Facades\Context::addHidden(\App\Services\Developer\OperationAccounting::CONTEXT, $id);
+        try {
+            try {
+                \App\Services\Developer\OperationAccounting::queued($id, 'from-a-request');
+                $this->fail('new work from a request is still refused');
+            } catch (\DomainException) {}
+            \Illuminate\Support\Facades\Context::addHidden('wyv_api_job', 'running-job');
+            $this->assertFalse(\App\Services\Developer\OperationAccounting::queued($id, 'follow-up'));
+            $this->assertSame(0, DB::table('api_operation_jobs')->where('operation_id', $id)->count());
+            try {
+                app(\App\Services\CreditService::class)->deduct($ws->id, 10, 'queue-probe');
+                $this->fail('the detached job cannot charge');
+            } catch (\App\Services\Developer\OperationBudgetExceeded) {}
+        } finally {
+            \Illuminate\Support\Facades\Context::forgetHidden('wyv_api_job');
+            \Illuminate\Support\Facades\Context::forgetHidden(\App\Services\Developer\OperationAccounting::CONTEXT);
+        }
+    }
+
     public function test_an_operator_releases_a_fenced_operations_unused_hold_with_evidence(): void
     {
         $this->enableOperationAccounting();
@@ -2664,6 +2716,13 @@ class OperationAccountingScenarioJob implements \Illuminate\Contracts\Queue\Shou
         }
         if ($this->mode === 'throw_after') {
             throw new \RuntimeException('probe: after charge');
+        }
+        if ($this->mode === 'refund_while_sibling_charges') {
+            // Another worker's clip in the same operation is charged meanwhile.
+            $op = DB::table('api_operations')->where('workspace_id', $this->workspaceId)->first();
+            DB::table('api_operations')->where('id', $op->id)->update(['spent_credits' => $op->spent_credits + 5, 'reserved_credits' => $op->reserved_credits - 5]);
+            app(\App\Services\CreditService::class)->refund($this->workspaceId, 10, 'queue-probe');
+            throw new \RuntimeException('probe: refunded');
         }
     }
 }
