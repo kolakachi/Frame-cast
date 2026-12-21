@@ -98,7 +98,9 @@ final class ScenePrompt
         if (! $project->exists) return false;
 
         return Scene::query()->where('project_id', $project->getKey())
-            ->where(fn ($q) => $q->whereNotNull('character_id')->orWhere(fn ($q) => $q->whereNotNull('character_ids')->where('character_ids', '!=', '[]')))
+            // No SQL comparison on character_ids: it is a json column, and Postgres has no = or <> for json
+            // (2026-12-21: "operator does not exist: json <> unknown" failed project 367's first picture).
+            ->where(fn ($q) => $q->whereNotNull('character_id')->orWhereNotNull('character_ids'))
             ->get(['character_id', 'character_ids'])->contains(fn (Scene $s) => self::hasCast($s));
     }
 
