@@ -536,6 +536,12 @@ class ReplicateI2VAdapter implements I2VAdapter
         return $want <= 7 ? $lengths[0] : $lengths[count($lengths) - 1];
     }
 
+    /** How many reference pictures a model follows in one clip: HappyWan takes 9 (owner, 2026-12-21), the others 4. */
+    public static function maxReferences(string $tier): int
+    {
+        return $tier === 'happywan' ? 9 : 4;
+    }
+
     /** Models whose start image is optional: they make a clip from words alone (or from reference images). */
     public const NO_IMAGE_TIERS = ['veo_fast', 'seedance_25', 'seedance_lite', 'seedance_pro', 'happywan'];
 

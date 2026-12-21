@@ -1494,7 +1494,7 @@ class SceneController extends Controller
             // How the clip uses images (owner, 2026-11-16): none (from words alone), start, start_end, or reference
             // (up to four images it keeps the person or look of; not a frame). Absent = start, as before.
             'image_mode'            => ['sometimes', 'nullable', 'string', 'in:none,start,start_end,reference'],
-            'reference_asset_ids'   => ['sometimes', 'array', 'max:4'],
+            'reference_asset_ids'   => ['sometimes', 'array', 'max:9'],
             'reference_asset_ids.*' => ['integer'],
         ]);
         $imageMode = $validated['image_mode'] ?? 'start';
@@ -1507,6 +1507,10 @@ class SceneController extends Controller
                 return $this->error('no_references', 'This model can\'t follow reference images. Pick Seedance 2.5, Seedance 1 Lite or HappyWan.', 422);
             }
             $ids = array_values(array_unique(array_map('intval', $validated['reference_asset_ids'] ?? [])));
+            $max = \App\Services\Generation\Video\ReplicateI2VAdapter::maxReferences($validated['tier']);
+            if (count($ids) > $max) {
+                return $this->error('too_many_references', "This model follows up to {$max} pictures in a clip; HappyWan takes 9.", 422);
+            }
             $referenceAssets = \App\Models\Asset::query()->whereIn('id', $ids)->where('workspace_id', $user->workspace_id)->get()
                 ->filter(fn ($a) => ! str_starts_with((string) $a->mime_type, 'video/') && $a->asset_type !== 'video')->values();
             if ($referenceAssets->isEmpty()) {

@@ -2423,6 +2423,20 @@ class DeveloperApiTest extends TestCase
         }
     }
 
+    public function test_happywan_follows_up_to_nine_pictures_and_the_other_models_four(): void
+    {
+        config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
+        [$ws, , $key] = $this->tenant('creator', 10000);
+        [$id, [$sid]] = $this->editableVideo($key, $ws->id);
+        $sheets = collect(range(1, 6))->map(fn ($i) => \App\Models\Asset::create(['workspace_id' => $ws->id, 'asset_type' => 'image', 'storage_url' => "https://example.test/sheet{$i}.png", 'mime_type' => 'image/png'])->id)->all();
+        $change = ['op' => 'animate', 'scene_id' => $sid, 'quality' => '480p', 'duration_seconds' => 5, 'image_mode' => 'reference', 'reference_asset_ids' => $sheets, 'motion_prompt' => 'The crew hauls the lines.'];
+        $r = $this->applyEditorChanges($key, $id, [$change + ['tier' => 'seedance_25']])->assertOk()->assertJsonPath('data.failed', 1);
+        $this->assertStringContainsString('too_many_references', $r->getContent());
+        Scene::query()->whereKey($sid)->update(['image_generation_settings_json' => json_encode([])]);
+        $this->applyEditorChanges($key, $id, [$change + ['tier' => 'happywan']])->assertOk()->assertJsonPath('data.failed', 0);
+        Bus::assertDispatched(\App\Jobs\AnimateSceneJob::class, fn ($job) => $job->referenceAssetIds === $sheets);
+    }
+
     public function test_a_dialogue_track_joins_scenes_lines_in_order_with_their_times(): void
     {
         config(['developer.limits.writes_per_minute' => 100, 'developer.limits.workspace_writes_per_minute' => 100]);
