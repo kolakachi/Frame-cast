@@ -346,6 +346,13 @@ class ReplicateI2VAdapter implements I2VAdapter
             return "This model's content filter declined the clip, even from a drawing of the scene. You were not charged. Try a different model (Veo 3.1 Fast handles the same images).";
         }
 
+        // HappyWan's provider checks the finished clip, picture and sound ("Green net", DataInspectionFailed) and refuses
+        // what it judges unsafe, often blood, injury or violence (2026-12-21: a rescue from a car wreck with blood on her).
+        $error = (string) ($state['error'] ?? '');
+        if (str_contains($error, 'DataInspection') || stripos($error, 'green net') !== false) {
+            return "HappyWan's safety check refused the finished clip. Blood, injury or violence in the picture, prompt or line often trips it. You were not charged. Soften the scene (less blood, a calmer line) and try again; the check is not always consistent, so a retry can also pass.";
+        }
+
         return 'The video model failed: '.mb_substr((string) ($state['error'] ?? 'unknown error'), 0, 300).' You were not charged.';
     }
 
